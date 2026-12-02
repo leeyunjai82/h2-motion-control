@@ -504,7 +504,8 @@ async function buildRobot(){
     return g;
   }
   const robot=mkLink(rootName);root.add(robot);
-  if(DEX)for(const s of ['left','right'])if(groups[`${s}_wrist_yaw_link`])jobs.push(buildDex(groups[`${s}_wrist_yaw_link`],s));
+  if(DEX)for(const s of ['left','right'])if(groups[`${s}_wrist_yaw_link`])jobs.push(buildDex(groups[`${s}_wrist_yaw_link`],s).then(()=>{   // 데이터셋을 고르기 전: VR 벌림 폭으로
+    if(GRIP&&GRIP.open_mm>0&&!P.ep)setFinger(s,GRIP.open_mm/GRIP.mm_per_rad);}));
   let done=0;const total=jobs.length;
   jobs.forEach(p=>p.then(()=>{$('load3d').textContent=++done<total?`mesh ${done}/${total}`:'';}).catch(e=>{$('load3d').textContent=e.message;}));
   await Promise.allSettled(jobs);
@@ -547,9 +548,10 @@ function setJoint(name,q){const J=JOINT[name];if(!J)return;
   if(J.type==='prismatic'){J.g.position.copy(J.pos0).addScaledVector(J.axis,q);return;}
   J.g.quaternion.copy(J.base).multiply(new THREE.Quaternion().setFromAxisAngle(J.axis,q));}
 function setFinger(side,q){                              // 그리퍼 q → 집게 간격 (q × mm_per_rad) → 손가락마다 반씩
-  // Dex1 URDF: 관절 0 = 손가락 끝이 가운데서 맞닿음 (닫힘), axis 는 가운데 쪽 → 벌림 = axis 반대로 (메시 실측)
+  // Dex1 URDF: 관절 0 = 닫힘 (집게 끝이 가운데서 맞닿고 랙이 양옆으로 나옴), axis 방향 = 벌림 (랙이 몸통 안으로) — 손가락마다 랙과 집게가 엇갈려 있음
+  //   Unitree 제품 사진과 같음 (닫힘 = 랙 나옴 · 90 mm 벌림 = 랙 들어감)
   if(!GRIP)return;const half=Math.max(0,q*GRIP.mm_per_rad)/2000;
-  for(const f of FINGERS[side]){const dd=Math.min(f.upper,half);f.m.position.set(f.xyz[0]-f.axis[0]*dd,f.xyz[1]-f.axis[1]*dd,f.xyz[2]-f.axis[2]*dd);}
+  for(const f of FINGERS[side]){const dd=Math.min(f.upper,half);f.m.position.set(f.xyz[0]+f.axis[0]*dd,f.xyz[1]+f.axis[1]*dd,f.xyz[2]+f.axis[2]*dd);}
 }
 function poseRobot(st){
   const names=curDs?curDs.state_names||[]:[];

@@ -225,7 +225,8 @@ def robot_info():
     with open(DEX1_YAML, encoding="utf-8") as f:
         g.update(yaml.safe_load(f) or {})
     dv = ((g.get("xr_view") or {}).get("dex1_view")) or {}
-    out["grip"] = {"q_hi": float(g["q_range"][1]), "mm_per_rad": float(g["pick"]["mm_per_rad"])}
+    out["grip"] = {"q_hi": float(g["q_range"][1]), "mm_per_rad": float(g["pick"]["mm_per_rad"]),
+                   "open_mm": float((g.get("xr_view") or {}).get("grip_open_mm", 0.0))}   # 데이터셋을 고르기 전 손가락 (VR 벌림과 같게)
     durdf = os.path.join(REPO, str(dv.get("urdf", "")))
     if dv and os.path.isfile(durdf):
         a = dv.get("adapter_stl") or {}
