@@ -55,6 +55,25 @@ class FpsMeter:
         return float(n) if self.ts and now - self.ts[-1] <= 1.0 else 0.0
 
 
+def fixed_framerate(dev):
+    """UVC 카메라 '동적 프레임레이트' 끔 (exposure_dynamic_framerate=0) — 켜져 있으면 어두울 때 카메라가 스스로 fps 를 낮춤
+    (2026-12-02 실측: 손목 카메라 둘 다 1 로 켜져 있었고 왼손 실제 25.2 fps). 자동 노출은 그대로 (프레임 간격 안에서만 노출).
+    → 결과 문구 (v4l2-ctl 이 없거나 그 설정이 없는 카메라면 그 이유)."""
+    import shutil
+    import subprocess
+    path = f"/dev/video{int(dev)}" if str(dev).isdigit() else str(dev)
+    if not shutil.which("v4l2-ctl"):
+        return "v4l2-ctl 없음 (sudo apt install v4l-utils) — 동적 프레임레이트 못 끔"
+    try:
+        r = subprocess.run(["v4l2-ctl", "-d", path, "-c", "exposure_dynamic_framerate=0"], capture_output=True, text=True, timeout=5)
+        if r.returncode != 0:
+            return f"동적 프레임레이트 못 끔: {(r.stderr or r.stdout).strip()[:120]}"
+        g = subprocess.run(["v4l2-ctl", "-d", path, "-C", "exposure_dynamic_framerate"], capture_output=True, text=True, timeout=5)
+        return f"동적 프레임레이트 끔 ({g.stdout.strip() or 'ok'})"
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"동적 프레임레이트 못 끔: {e}"
+
+
 class WristCams:
     """gripper.yaml wrist_cams {이름: 장치 경로 또는 번호} — 각 카메라를 스레드로 계속 읽어 최신 프레임만 둠.
     못 연 카메라는 빠짐 (err 에 이유). MJPEG 로 SIZES 를 차례로 시도 — 장치가 지원 안 하는 크기를 받으면 가장 가까운
@@ -83,7 +102,7 @@ class WristCams:
                 self.err[name] = f"{dev}: {SIZES} 중 25 fps 로 열리는 크기 없음 (지금 {gw}×{gh} {gf:.0f} fps)"
                 cap.release()
                 continue
-            print(f"[wrist] {name}: {chosen[0]}×{chosen[1]} {chosen[2]:.0f} fps MJPG ({dev})")
+            print(f"[wrist] {name}: {chosen[0]}×{chosen[1]} {chosen[2]:.0f} fps MJPG ({dev}) — {fixed_framerate(dev)}")
             self.caps[name] = cap
             self.size[name] = (chosen[0], chosen[1])
             self.meter[name] = FpsMeter()
