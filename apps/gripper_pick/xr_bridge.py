@@ -160,7 +160,7 @@ class XRBridge:
             if i > 0 and r.returncode != 0:
                 self.quest_msg = f"{' '.join(c[:3])} 실패: {(r.stderr or r.stdout).strip()[:160]}"
                 raise RuntimeError(self.quest_msg)
-        self.quest_msg = "Quest 페이지 열음 — 헤드셋에서 " + ("'pass-through'" if self.display == "pass-through" else "'Virtual Reality'") + " 누르기"
+        self.quest_msg = "Quest 페이지 열음 — 헤드셋에서 " + ("아래 'Pass-through'" if self.display == "pass-through" else "아래 'Virtual Reality'") + " 누르기"
         self.log(self.quest_msg)
         return self.quest_msg
 

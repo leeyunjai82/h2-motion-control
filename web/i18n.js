@@ -1398,7 +1398,7 @@
     [/^(.+) \(바꿈\)$/, (m, a) => (EXACT[a] !== undefined ? EXACT[a] + ' (changed)' : m)],
     [/^(\S+) · 범위 (\S+) ~ (\S+) · 기본 (.+?)( · \[앞 · 바깥 · 위\])?$/, (m, u, lo, hi, d, x) => `${u} · range ${lo} ~ ${hi} · default ${d}${x ? ' · [forward · out · up]' : ''}`],
     [/^Quest 가 adb 에 안 잡힘 \((.+)\) — USB 연결 · 헤드셋 안에서 'USB 디버깅 허용'$/, (m, a) => `Quest not found by adb (${X(a)}) — connect USB · allow 'USB debugging' inside the headset`],
-    [/^Quest 페이지 열음 — 헤드셋에서 '(.+)' 누르기$/, "Quest page opened — press '$1' in the headset"],
+    [/^Quest 페이지 열음 — 헤드셋에서 아래 '(.+)' 누르기$/, "Quest page opened — press '$1' at the bottom in the headset"],
     [/^(\d+) 포트를 다른 프로그램이 쓰는 중 — 그 프로그램을 끄고 다시 연결$/, 'Port $1 is used by another program — close it and connect again'],
     [/^xr_teleoperate 없음: (\S+) \(XR_DIR 로 지정\)$/, 'xr_teleoperate not found: $1 (set XR_DIR)'],
     [/^연결 프로그램이 끝남 \(rc (-?\d+)\) — (.*)$/s, 'Bridge ended (rc $1) — $2'],

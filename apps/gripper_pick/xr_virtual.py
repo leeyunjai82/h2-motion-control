@@ -136,7 +136,7 @@ def main():
     ap.add_argument("--joint-vmax", type=float, default=None, help="관절 속도 상한 [rad/s] (가상 기본 1.0, --real 은 잡기 웹 세션 값)")
     ap.add_argument("--no-deadman", action="store_true", help="(가상만) 그립 안 눌러도 계속 따라감 — xr_teleoperate 원본 동작")
     ap.add_argument("--display", choices=("immersive", "pass-through"), default="immersive",
-                    help="immersive = 'Virtual Reality' 버튼, 카메라 영상 · pass-through = 왼쪽 아래 'pass-through' 버튼, 실제 주변")
+                    help="immersive = 'Virtual Reality' 버튼, 카메라 영상 · pass-through = 아래 'Pass-through' 버튼, 실제 주변")
     a = ap.parse_args()
     real = a.real
     if real and a.no_deadman:
@@ -200,7 +200,7 @@ def main():
     if immersive:
         threading.Thread(target=feed_video, args=(tv, a.pick, lambda: sess["msg"]), daemon=True).start()
     print("[xr] Vuer :8012 — Quest: adb reverse tcp:8012 tcp:8012 → https://localhost:8012/?ws=wss://localhost:8012 → "
-          + ("'Virtual Reality'" if immersive else "왼쪽 아래 'pass-through'"), flush=True)
+          + ("아래 'Virtual Reality'" if immersive else "아래 'Pass-through'"), flush=True)
     print("[xr] " + ("실제 팔: 잡기 웹에서 [VR 시작] 을 누른 동안만 보냄" if real else "가상: 로봇 명령 없음, 뷰어로만"), flush=True)
 
     dt = 1.0 / a.hz
