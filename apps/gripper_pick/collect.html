@@ -568,7 +568,7 @@ $("mup").onclick = async () => {
 $("pstart").onclick = async () => {
   const rep = $("prepeat").checked;
   const wn = (st.policy || {}).warn || [];
-  if (!confirm("실제 팔이 정책대로 움직입니다. 주변을 비우고 E-stop 을 손에 두세요." + (wn.length ? "\n\n주의:\n· " + wn.join("\n· ") : "") +
+  if (!confirm("실제 팔이 정책대로 움직입니다. 주변을 비우고 [■ 정지] 에 손을 두세요." + (wn.length ? "\n\n주의:\n· " + wn.join("\n· ") : "") +
                (rep ? "\n반복 켬: 한 회가 정상으로 끝나면 2 초 뒤 다음 회를 자동으로 시작합니다 ([■ 정지] 로 멈춤)." : "") + "\n시작할까요?")) return;
   try { await post("/api/policy/start", { repeat: rep }); } catch (e) { alert(e.message); }
 };

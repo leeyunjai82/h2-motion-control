@@ -34,7 +34,8 @@ apps/launcher/run_launcher.py — 홈 (모방학습): 설정 (FSM · VR) · 시�
   · start_robot.sh 는 sudo 를 실행한 원래 사용자(SUDO_USER)로 내려서 실행한다.
     root 로 띄우면 logs/ 등 파일 소유자가 root 가 되어 수동 실행 시 쓰기 실패.
 주의
-  · 웹 버튼은 비상정지가 아니다. 물리 E-STOP / 리모컨을 항상 손에 둘 것.
+  · 이 로봇에는 물리 비상정지(E-STOP)가 없다. 멈춤은 소프트웨어뿐 — 화면 [■ 정지] · VR 그립 놓기 · Damp.
+    실기 중에는 정지 버튼을 바로 누를 수 있는 사람이 화면 앞에 있을 것.
 """
 
 import html
@@ -1675,7 +1676,7 @@ button.big{padding:16px 10px;font-size:15px}
   <span class="chip info" id="chip-ds" onclick="go('viewer')" title="데이터셋 (수집 · 올림)">데이터셋 <b>-</b></span>
   <span class="chip info" id="chip-md" onclick="go('viewer')" title="모델">모델 <b>-</b></span>
   <div class="r">
-    <span class="estop">웹 버튼은 비상정지가 아님 — E-STOP · 리모컨을 손에</span>
+    <span class="estop">물리 비상정지 없음 — 멈춤: [■ 정지] · 그립 놓기 · Damp</span>
     <button class="st sm" id="b-stop" onclick="appStop()">정지</button>
     <button class="st sm" id="b-shut" onclick="shutdownAll()" title="실행 중인 것 정지 → @@LOCK@@ → @@DAMP@@">종료</button>
     <span id="lang-slot"></span>
@@ -1723,7 +1724,7 @@ button.big{padding:16px 10px;font-size:15px}
             <div><b>모션</b><span>자세를 이어 모션을 만들고 저장 · 재생</span></div>
             <div><b>3D</b><span>URDF 로봇 3D 화면 (위 3D 탭)</span></div>
             <div><b>가상</b><span>가짜 로봇 (DDS 도메인 1) — 실제 로봇과 섞이지 않음, 로봇 없이 연습</span></div>
-            <div><b>실기</b><span>실제 로봇 팔이 움직임 — FSM 703 · 거치대 · E-STOP. 슬라이더 · IK 는 천천히</span></div>
+            <div><b>실기</b><span>실제 로봇 팔이 움직임 — FSM 703 · 거치대. 슬라이더 · IK 는 천천히 · 멈춤 = [비상 정지] 버튼</span></div>
           </div>
         </div>
         <div class="fcr">
@@ -1860,7 +1861,7 @@ function render(force){if(!MENU||!ST)return;if(ITEMS[VIEW]&&!ITEMS[VIEW].native)
 
 // ---------- 시작 · 정지 · 종료 ----------
 async function appStart(id,q){const all=Object.values(ITEMS).flatMap(i=>i.modes||[]),m=all.find(x=>x.id===id);if(!m)return;
-  const ok=await warn(m.label,m.real?'실제 로봇이 움직입니다':'로봇 없이 (가상)',m.real?'· 거치대 · FSM '+FSM.run+' 확인\n· 주변을 비우고 E-STOP 을 손에\n· 그리퍼는 서비스를 켜고 카메라 숙임을 3 초 잽니다 (다르면 경고만) — 로봇을 건드리지 마세요':'· 가짜 로봇 (DDS 도메인 1) — 실기와 섞이지 않음','시작');
+  const ok=await warn(m.label,m.real?'실제 로봇이 움직입니다':'로봇 없이 (가상)',m.real?'· 거치대 · FSM '+FSM.run+' 확인\n· 주변을 비우고 [정지] 를 바로 누를 수 있게\n· 그리퍼는 서비스를 켜고 카메라 숙임을 3 초 잽니다 (다르면 경고만) — 로봇을 건드리지 마세요':'· 가짜 로봇 (DDS 도메인 1) — 실기와 섞이지 않음','시작');
   if(!ok)return;
   const qs=q?'&'+q:'';
   let r=await fetch('/app/'+id+'/start?x=1'+qs,{method:'POST'}),d=await r.json().catch(()=>({}));
@@ -2016,7 +2017,7 @@ function renderCards(){if(!ST)return;
 let INF={msg:'',loading:false},SELDS='';
 function dlDataset(){if(SELDS)location.href='/dataset/zip?name='+encodeURIComponent(SELDS);}
 async function inferStart(real){const md=$('inf-md').value,dev=$('inf-dev').value;if(!md)return;
-  if(!await warn('추론 시작',`${esc(md)} (${dev})`+(real?' — 실제 로봇이 움직입니다':' — 로봇 없이'),real?'· 거치대 · FSM '+FSM.run+' 확인\n· 주변을 비우고 E-STOP 을 손에\n· 그리퍼 서비스를 켜고 카메라 숙임을 3 초 잽니다 (다르면 경고만)':'· 가짜 로봇 · 가짜 카메라','시작'))return;
+  if(!await warn('추론 시작',`${esc(md)} (${dev})`+(real?' — 실제 로봇이 움직입니다':' — 로봇 없이'),real?'· 거치대 · FSM '+FSM.run+' 확인\n· 주변을 비우고 [정지] 를 바로 누를 수 있게\n· 그리퍼 서비스를 켜고 카메라 숙임을 3 초 잽니다 (다르면 경고만)':'· 가짜 로봇 · 가짜 카메라','시작'))return;
   const body=JSON.stringify({model:md,device:dev,real});
   let r=await fetch('/infer/start',{method:'POST',headers:{'Content-Type':'application/json'},body}),d=await r.json().catch(()=>({}));
   if(r.status===409&&d.detail&&d.detail.conflicts){const cs=d.detail.conflicts;

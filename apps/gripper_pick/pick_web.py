@@ -1423,7 +1423,7 @@ function showPlan(p){let s=(p.ok?'<span class="ok">계획 OK</span>':'<span clas
  (p.reasons||[]).forEach(x=>s+='<span class="bad">✗ '+x+'</span>\n'); (p.notes||[]).forEach(x=>s+='⚠ '+x+'\n');
  if(p.steps) s+='순서: '+p.steps.map(x=>x[1]?`${x[0]}(${x[1]}s)`:x[0]).join(' → ')+`\n합계 약 ${p.total_s} 초`;
  $('plan').innerHTML=s;}
-$('run').onclick=async()=>{if(!confirm('팔이 움직입니다. 비상정지를 손에 쥐었습니까?'))return;
+$('run').onclick=async()=>{if(!confirm('팔이 움직입니다. [정지] (또는 Esc) 를 바로 누를 수 있습니까?'))return;
  try{await post('/api/run',{plan_id:planId,step_mode:$('step').checked});planOk=false;}catch(err){alert(err.message);}};
 $('next').onclick=()=>post('/api/next').catch(e=>alert(e.message));
 $('stop').onclick=()=>post('/api/stop').catch(e=>alert(e.message));
@@ -1432,7 +1432,7 @@ async function poseGo(which){try{const i=await post('/api/pose',{side:side(),whi
  const low=i.low_front_z===null?'없음':`${(i.low_front_z*100).toFixed(0)} cm (pelvis 기준)`;
  if(!confirm(`${side()==='left'?'왼':'오른'}팔 ${which==='ready'?'준비 자세':'기본 자세'}로 (${i.sec} 초, 관절 보간)\n`+
    `몸 앞 25 cm 넘는 곳에서 그리퍼 가장 낮은 점: ${low}\n가장 앞: ${(i.max_x*100).toFixed(0)} cm${i.via?' (경유 자세를 거침)':''}\n`+
-   `테이블·박스가 이 경로에 없고, 비상정지를 손에 쥐었습니까?`))return;
+   `테이블·박스가 이 경로에 없고, [정지] 를 바로 누를 수 있습니까?`))return;
  await post('/api/pose',{side:side(),which,confirm:true});}catch(e){alert(e.message);}}
 $('pready').onclick=()=>poseGo('ready'); $('pdef').onclick=()=>poseGo('default');
 $('gopen').onclick=()=>post('/api/gripper',{side:side(),action:'open',size_mm:+$('size').value}).catch(e=>alert(e.message));
@@ -1448,7 +1448,7 @@ async function poll(){try{const s=await (await fetch('/api/state')).json();
  $('run').disabled=!(planOk&&s.plan_id===planId&&!s.busy); $('next').disabled=!s.waiting; $('home').disabled=!s.can_home;
  ['gopen','gclose','pready','pdef'].forEach(k=>$(k).disabled=s.busy);}catch(e){} setTimeout(poll,300);}
 $('xrstart').onclick=async()=>{const nt=$('xrnotable').checked;
- if(!confirm('실제 팔이 VR 손을 따라 움직입니다. 주변을 비우고 E-stop 을 손에 두세요.'+(nt?' (테이블 검사 끔 — 팔 아래에 아무것도 두지 마세요)':'')+' 시작할까요?'))return;
+ if(!confirm('실제 팔이 VR 손을 따라 움직입니다. 주변을 비우세요 — 그립을 놓으면 그 손이 멈춥니다.'+(nt?' (테이블 검사 끔 — 팔 아래에 아무것도 두지 마세요)':'')+' 시작할까요?'))return;
  try{await post('/api/xr/start',{max_vel:+$('xrvel').value,no_table:nt});}catch(e){alert(e.message);}};
 $('xrstop').onclick=()=>post('/api/xr/stop',{}).catch(e=>alert(e.message));
 setInterval(async()=>{try{const s=await (await fetch('/api/xr/state')).json();
@@ -1481,7 +1481,7 @@ $('mup').onclick=async()=>{const f=$('mfile').files[0]; if(!f){alert('zip 파일
 $('mload').onclick=async()=>{ $('minfo').textContent='불러오는 중 (컴파일)…';
  try{const i=await post('/api/model/load',{name:$('msel').value,device:$('mdev').value});
   $('minfo').textContent=`${i.name} · ${i.policy} · ${i.backend} ${i.device} · 카메라 ${i.cameras.join(', ')} · 첫 추론 ${i.infer_ms} ms`;}catch(e){$('minfo').textContent='';alert(e.message);}};
-$('pstart').onclick=async()=>{if(!confirm('정책이 팔과 그리퍼를 움직입니다. 비상정지를 손에 쥐었습니까?\n멈춤: 빨간 [정지] 또는 Esc'))return;
+$('pstart').onclick=async()=>{if(!confirm('정책이 팔과 그리퍼를 움직입니다. [정지] 를 바로 누를 수 있습니까?\n멈춤: 빨간 [정지] 또는 Esc'))return;
  try{await post('/api/policy/start');}catch(e){alert(e.message);}};
 document.addEventListener('keydown',e=>{if(e.key==='Escape')post('/api/stop').catch(()=>{});});
 setInterval(async()=>{try{const s=await (await fetch('/api/state')).json(); const p=s.policy; if(!p)return;
