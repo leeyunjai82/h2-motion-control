@@ -1837,9 +1837,9 @@ async function loadVR(){try{VRS=await(await fetch('/vr/settings')).json();render
 function renderVR(){if(!VRS)return;
   $('vr-body').innerHTML=Object.entries(VRS).map(([k,f])=>{
     const inp=k==='hand_offset_m'?`<div class="xyz">${['앞','바깥','위'].map((n,i)=>`<input type="number" step="0.01" min="${f.min}" max="${f.max}" id="vs-${k}-${i}" value="${f.value[i]}" title="${n}">`).join('')}</div>`
-      :`<input type="number" step="${f.unit==='mm'?1:0.01}" min="${f.min}" max="${f.max}" id="vs-${k}" value="${f.value}">`;
+      :`<input type="number" step="${f.unit==='mm'||f.unit==='%'?1:0.01}" min="${f.min}" max="${f.max}" id="vs-${k}" value="${f.value}">`;
     const def=Array.isArray(f.default)?f.default.join(', '):f.default;
-    return `<label class="fl${f.changed?' changed':''}"><span>${esc(f.label)}${f.changed?' (바꿈)':''}</span>${inp}<span class="sub">${esc(f.unit)} · 범위 ${f.min} ~ ${f.max} · 기본 ${esc(def)}${k==='hand_offset_m'?' · [앞 · 바깥 · 위]':''}</span></label>`;}).join('');}
+    return `<label class="fl${f.changed?' changed':''}"><span>${esc(f.label)}${f.changed?' (바꿈)':''}</span>${inp}<span class="sub">${esc(f.unit)} · 범위 ${f.min} ~ ${f.max} · 기본 ${esc(def)}${k==='hand_offset_m'?' · [앞 · 바깥 · 위]':''}</span>${f.note?`<span class="sub">${esc(f.note)}</span>`:''}</label>`;}).join('');}
 async function vrSave(){if(!VRS)return;const ch={};
   for(const [k,f] of Object.entries(VRS)){const v=k==='hand_offset_m'?[0,1,2].map(i=>+$(`vs-${k}-${i}`).value):+$(`vs-${k}`).value;if(JSON.stringify(v)!==JSON.stringify(f.value))ch[k]=v;}
   if(!Object.keys(ch).length){toast('바뀐 값 없음');return;}

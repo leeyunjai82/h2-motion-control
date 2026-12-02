@@ -746,10 +746,10 @@ function openVRSet() {
   const rows = Object.entries(VR.settings).map(([k, f]) => {
     const inp = k === "hand_offset_m"
       ? `<div class="xyz">${["앞", "바깥", "위"].map((n, i) => `<input class="in" type="number" step="0.01" min="${f.min}" max="${f.max}" id="vs-${k}-${i}" value="${f.value[i]}" title="${n}">`).join("")}</div>`
-      : `<input class="in" type="number" step="${f.unit === "mm" ? 1 : 0.01}" min="${f.min}" max="${f.max}" id="vs-${k}" value="${f.value}">`;
+      : `<input class="in" type="number" step="${f.unit === "mm" || f.unit === "%" ? 1 : 0.01}" min="${f.min}" max="${f.max}" id="vs-${k}" value="${f.value}">`;
     const def = Array.isArray(f.default) ? f.default.join(", ") : f.default;
     return `<div class="fl${f.changed ? " changed" : ""}"><span class="lb">${f.label}${f.changed ? " (바꿈)" : ""}</span>${inp}
-      <span class="sub">${f.unit} · 범위 ${f.min} ~ ${f.max} · 기본 ${def}${k === "hand_offset_m" ? " · [앞 · 바깥 · 위]" : ""}</span></div>`;
+      <span class="sub">${f.unit} · 범위 ${f.min} ~ ${f.max} · 기본 ${def}${k === "hand_offset_m" ? " · [앞 · 바깥 · 위]" : ""}</span>${f.note ? `<span class="sub">${f.note}</span>` : ""}</div>`;
   }).join("");
   $("vrm-body").innerHTML = rows; $("vrm").style.display = "flex";
 }

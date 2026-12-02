@@ -24,6 +24,7 @@ OBJ_MM = float(pc.P["object_mm"])
 FIELDS = {
     "hand_offset_m": ("사람 손 → 로봇 손 위치 오프셋 [앞 · 바깥 · 위]", "m", -0.30, 0.30),
     "grip_open_mm": ("트리거를 놓았을 때 그리퍼 벌림", "mm", OBJ_MM + 5.0, round(pc.gap_mm(pc.Q_HI), 1)),
+    "grip_close_pct": ("트리거를 끝까지 당겼을 때 그리퍼 닫힘 (0 = 완전 벌림 · 100 = 완전 닫힘)", "%", 0.0, 100.0),
     "real_max_vel": ("관절 속도 기본값", "rad/s", 0.05, 1.0),
     "arm_gap_m": ("양팔 사이 최소 거리", "m", 0.10, 0.30),
     "back_limit_m": ("팔 · 그리퍼 뒤 한계 (pelvis x, 이보다 뒤면 그 손 멈춤)", "m", -0.20, 0.0),
@@ -46,6 +47,18 @@ def _saved():
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def close_mm(pct):
+    """닫힘 % → 집게 간격 [mm] (그리퍼 행정 기준, mm_per_rad 추정값으로 환산)."""
+    return pc.gap_mm(pc.Q_HI * (1.0 - float(pct) / 100.0))
+
+
+def check_pair(d):
+    """벌림 · 닫힘 함께 — 닫힘 간격이 벌림보다 3 mm 넘게 좁아야 함 (트리거로 여닫을 폭이 있게)."""
+    c, o = close_mm(d["grip_close_pct"]), float(d["grip_open_mm"])
+    if c >= o - 3.0:
+        raise ValueError(f"닫힘 {d['grip_close_pct']:g} % (≈ {c:.0f} mm) 이 벌림 {o:g} mm 보다 3 mm 넘게 좁아야 함 — 닫힘 % 를 올리거나 벌림을 키우세요")
 
 
 def check(k, v):
@@ -90,6 +103,7 @@ def save(changes):
         cur = _saved()
         cur.update(clean)
         base = defaults()
+        check_pair({**get(), **clean})
         cur = {k: v for k, v in cur.items() if k in FIELDS and v != base[k]}     # 기본값과 같으면 지움
         os.makedirs(os.path.dirname(FILE), exist_ok=True)
         with open(FILE + ".tmp", "w", encoding="utf-8") as f:
@@ -110,5 +124,7 @@ def reset():
 def describe():
     """화면용: 값 · 기본값 · 범위 · 바꿨는지."""
     cur, base = get(), defaults()
-    return {k: {"value": cur[k], "default": base[k], "label": FIELDS[k][0], "unit": FIELDS[k][1], "min": FIELDS[k][2],
-                "max": FIELDS[k][3], "changed": cur[k] != base[k]} for k in FIELDS}
+    out = {k: {"value": cur[k], "default": base[k], "label": FIELDS[k][0], "unit": FIELDS[k][1], "min": FIELDS[k][2],
+               "max": FIELDS[k][3], "changed": cur[k] != base[k]} for k in FIELDS}
+    out["grip_close_pct"]["note"] = f"≈ {close_mm(cur['grip_close_pct']):.0f} mm (추정 — mm_per_rad 실측 전)"
+    return out
