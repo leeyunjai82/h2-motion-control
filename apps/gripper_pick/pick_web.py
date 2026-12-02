@@ -63,7 +63,7 @@ TABLE_WIN = 61                       # 테이블 잴 때 클릭 점 주변 창 [
 TABLE_STRIDE = 3                     # 창 안 픽셀 간격 (61 × 61 → 21 × 21 = 441 점)
 TABLE_TRIM_MM = 8.0                  # 평면에서 이보다 먼 점은 버리고 다시 맞춤 (물체 · 모서리 · 반사가 섞인 점)
 TABLE_RESID_WARN = 4.0               # 한 창의 평면 잔차 RMS 가 이보다 크면 [mm] 경고 (평평하지 않거나 깊이가 나쁨)
-CAM_PITCH_OK, CAM_PITCH_MAX = 0.5, 1.0   # 카메라 숙임 (몸통 기준) 기준값과 차이 [deg]: OK / 넘으면 실행 거부 (거치대를 맞출 것)
+CAM_PITCH_OK, CAM_PITCH_MAX = 0.5, 1.0   # 카메라 숙임 (몸통 기준) 기준값과 차이 [deg]: OK / 넘으면 경고 (실행은 막지 않음, 2026-12-02)
 TABLE_SLOPE_MAX_DEG = 8.0            # 테이블 점들로 맞춘 평면이 이보다 기울면 거부 (몸통 뒤 기움 ≈ 4°, 2026-11-06 check_rsimu)
 CLICK_Z_TABLE = (-0.40, 0.30)        # 테이블 높이로 받아들이는 범위 [m, pelvis] (시연 테이블 110 cm ≈ +0.06~0.09)
 LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(HERE)), "logs")
@@ -596,10 +596,10 @@ class Runner:
         ok, msg, q_now = pc.arm_ready_check()
         if not ok:
             raise HTTPException(409, msg)
-        cp = self.cam_pitch.read() if self.cam_pitch else None
+        cp = self.cam_pitch.read() if self.cam_pitch else None   # 경고만 (실행은 막지 않음, 2026-12-02)
         if cp is not None and abs(cp["diff"]) > CAM_PITCH_MAX:
-            raise HTTPException(409, f"카메라 숙임 {cp['now']}° — 기준 {cp['ref']}° 와 {cp['diff']:+.2f}° (허용 ±{CAM_PITCH_MAX}°). "
-                                     f"거치대를 {abs(cp['diff']):.1f}° {'덜 숙이게 (위로)' if cp['diff'] > 0 else '더 숙이게 (아래로)'} 맞춘 뒤 테이블 · 박스를 다시 찍으세요")
+            self.say(f"⚠ 카메라 숙임 {cp['now']}° — 기준 {cp['ref']}° 와 {cp['diff']:+.2f}°. 잰 테이블 · 박스 위치가 어긋날 수 있음 — "
+                     f"거치대를 {abs(cp['diff']):.1f}° {'덜 숙이게 (위로)' if cp['diff'] > 0 else '더 숙이게 (아래로)'} 맞추는 것을 권장")
         if not self.sim and not glob.glob("/dev/ttyUSB*"):
             raise HTTPException(409, "485–USB 보드 포트(/dev/ttyUSB*) 없음 — 보드 USB 를 꽂고 start_gripper.sh 를 다시 실행")
         if np.max(np.abs(self.mdl.to_model(q_now) - plan["q_start"])) > math.radians(3.0):
@@ -1438,7 +1438,7 @@ async function poll(){try{const s=await (await fetch('/api/state')).json();
  const g=s.gripper||{}; const gs=k=>g[k]?`${g[k].q.toFixed(2)} rad ≈ ${g[k].mm} mm`:'상태 없음';
  $('status').innerHTML=`<b>${({idle:'대기'})[s.phase]||s.phase}</b> ${s.stage||''}<br>팔: ${s.arm}${s.tcp?` · 집게 가운데 L ${f3(s.tcp.left)} / R ${f3(s.tcp.right)}`:''}<br>그리퍼 L ${gs('left')} · R ${gs('right')}${s.tty===null?'':(s.tty?` · 485 포트 ${s.tty}`:' · <span class="bad">485 보드 포트 없음 — USB 확인</span>')}`+
   (s.cam_pitch?`<br>카메라 숙임 (몸통 기준) ${s.cam_pitch.now.toFixed(2)}° · 기준 ${s.cam_pitch.ref.toFixed(2)}° · <span class="${Math.abs(s.cam_pitch.diff)<=s.cam_pitch_lim[0]?'ok':'bad'}">차이 ${s.cam_pitch.diff>0?'+':''}${s.cam_pitch.diff.toFixed(2)}°</span>`+
-    (Math.abs(s.cam_pitch.diff)>s.cam_pitch_lim[1]?` — 거치대를 ${Math.abs(s.cam_pitch.diff).toFixed(1)}° ${s.cam_pitch.diff>0?'위로':'아래로'} (실행 막힘)`:(Math.abs(s.cam_pitch.diff)>s.cam_pitch_lim[0]?' — 수집 전에 맞추기 권장':'')):
+    (Math.abs(s.cam_pitch.diff)>s.cam_pitch_lim[1]?` — 거치대를 ${Math.abs(s.cam_pitch.diff).toFixed(1)}° ${s.cam_pitch.diff>0?'위로':'아래로'} 맞추기 권장 (경고만)`:(Math.abs(s.cam_pitch.diff)>s.cam_pitch_lim[0]?' — 수집 전에 맞추기 권장':'')):
    (s.cam_pitch_err?`<br><span class="bad">카메라 숙임: ${s.cam_pitch_err}</span>`:''));
  $('log').textContent=(s.log||[]).join('\n'); $('log').scrollTop=1e9;
  $('run').disabled=!(planOk&&s.plan_id===planId&&!s.busy); $('next').disabled=!s.waiting; $('home').disabled=!s.can_home;

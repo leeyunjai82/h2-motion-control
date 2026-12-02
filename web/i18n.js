@@ -1317,6 +1317,7 @@
     [/^(.+) \(올림\)$/, '$1 (uploaded)'],
     [/^데이터셋 올림: (\S+)$/, 'Dataset uploaded: $1'],
     [/^지움: (.+)$/, 'Deleted: $1'],
+    [/^카메라 숙임 기준과 (\S+)° — 카메라로 잰 테이블 높이 · 모델 입력 영상이 수집 때와 다를 수 있음 \(거치대를 맞추는 것을 권장\)$/, 'Camera tilt differs from reference by $1° — the camera-measured table height and model input images may differ from collection (aligning the mount is recommended)'],
     [/^≈ (\S+) mm \(추정 — mm_per_rad 실측 전\)$/, '≈ $1 mm (estimate — mm_per_rad not measured yet)'],
     [/^닫힘 (\S+) % \(≈ (\S+) mm\) 이 벌림 (\S+) mm 보다 3 mm 넘게 좁아야 함 — 닫힘 % 를 올리거나 벌림을 키우세요$/, 'Closing $1 % (≈ $2 mm) must be more than 3 mm narrower than opening $3 mm — raise the closing % or widen the opening'],
     [/^z (\S+) \(점 (\S+)\)$/, 'z $1 ($2 points)'],

@@ -175,7 +175,7 @@ fi
 
 # 3) 카메라 숙임 확인 (실기, 저장 안 함) — 기준값(calib_local.yaml / robot.yaml camera.pitch_deg)은 고정, 로봇 거치대를 거기에 맞춤.
 #    ACT 는 수집 · 실행 때 카메라 구도가 같아야 함 → 값을 새로 저장해 덮지 않음 (2026-11-06 사용자). 거치대가 하루에 65.4 → 61.5° 움직인 적 있음
-#    |차이| ≤ CAM_OK 진행 · ≤ CAM_MAX 경고 후 진행 · 넘으면 멈춤 (거치대를 맞춘 뒤 다시, 또는 --no-cam-check)
+#    |차이| ≤ CAM_OK 진행 · 넘으면 경고만 하고 진행 (2026-12-02 — 시작은 막지 않음)
 CAM_OK=0.5; CAM_MAX=1.0
 if [ $SIM -eq 0 ] && [ $CAMCHECK -eq 1 ]; then
   echo "[start] 카메라 숙임 확인 (check_rsimu 3 초, 저장 안 함 — 로봇을 건드리지 마세요) ..."
@@ -197,10 +197,8 @@ if [ $SIM -eq 0 ] && [ $CAMCHECK -eq 1 ]; then
     elif awk -v a="$ABS" -v m="$CAM_MAX" 'BEGIN{exit !(a<=m)}'; then
       echo "  ⚠ 카메라 숙임 기준값과 ${DIFF}° — 진행하지만, 데이터 수집 전에 거치대를 ${ABS}° ${DIR} 맞추는 것을 권장"
     else
-      echo "❌ 카메라 숙임이 기준값과 ${DIFF}° 다름 (허용 ±${CAM_MAX}°) — 거치대를 ${ABS}° ${DIR} 맞추세요." >&2
-      echo "   보면서 맞추기: sudo $TV_PY tools/check_rsimu.py   (diff 열이 0 근처가 되게, Ctrl+C 종료)" >&2
-      echo "   맞춘 뒤 ./start_gripper.sh 다시 (확인 없이: --no-cam-check)" >&2
-      exit 1
+      echo "  ⚠ 카메라 숙임이 기준값과 ${DIFF}° 다름 — 진행 (경고만). 카메라로 잰 테이블 높이 · 녹화 영상이 다를 수 있음, 거치대를 ${ABS}° ${DIR} 맞추는 것을 권장" >&2
+      echo "    보면서 맞추기: sudo $TV_PY tools/check_rsimu.py   (diff 열이 0 근처가 되게, Ctrl+C 종료)" >&2
     fi
   fi
 fi

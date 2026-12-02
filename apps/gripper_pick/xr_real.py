@@ -147,9 +147,9 @@ class XRTeleop:
                    for s in pc.SIDES if not pc.at_ready(self.mdl, qm0, s)]
             if off:                      # 에피소드는 항상 같은 시작 자세 (학습 · 정책 시작 검사)
                 raise HTTPException(409, f"준비 자세가 아님 ({', '.join(off)}) — 먼저 [준비 자세로]")
-            cp = r.cam_pitch.read() if r.cam_pitch else None
+            cp = r.cam_pitch.read() if r.cam_pitch else None   # 경고만 (시작은 막지 않음, 2026-12-02)
             if cp is not None and abs(cp["diff"]) > cam_pitch_max:
-                raise HTTPException(409, f"카메라 숙임 기준과 {cp['diff']:+.2f}° — 거치대를 맞추세요")
+                r.say(f"⚠ 카메라 숙임 기준과 {cp['diff']:+.2f}° — 카메라로 잰 테이블 높이 · 녹화 영상이 다를 수 있음 (거치대를 맞추는 것을 권장)")
             if not r.sim:
                 import glob
                 if not glob.glob("/dev/ttyUSB*"):

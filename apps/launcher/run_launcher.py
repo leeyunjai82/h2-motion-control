@@ -464,7 +464,7 @@ def real_running():
 # ==========================================
 # 그리퍼 실기 (app.yaml gripper: true) — root 가 필요한 일은 런처가 함 (웹에서는 sudo 비밀번호를 물을 곳이 없음)
 #   ① Dex1-1 그리퍼 서비스 (모터 두 개를 찾을 때까지 최대 3 번 — start_gripper.sh 와 같은 방식)
-#   ② 카메라 숙임 확인 (tools/check_rsimu.py 3 초, root) → 결과 파일을 start_gripper.sh 에 넘김 (판단은 스크립트)
+#   ② 카메라 숙임 재기 (tools/check_rsimu.py 3 초, root) → 결과 파일을 start_gripper.sh 에 넘김 (기준과 다르면 경고만)
 #   ③ start_gripper.sh (사용자 권한, GRIPPER_BY_LAUNCHER=1) — 끝나면 그리퍼 서비스를 마지막에 끔
 # ==========================================
 PREP = {"on": False, "cancel": False}
@@ -1793,7 +1793,7 @@ function render(force){if(!MENU||!ST)return;if(ITEMS[VIEW]&&!ITEMS[VIEW].native)
 
 // ---------- 시작 · 정지 · 종료 ----------
 async function appStart(id,q){const all=Object.values(ITEMS).flatMap(i=>i.modes||[]),m=all.find(x=>x.id===id);if(!m)return;
-  const ok=await warn(m.label,m.real?'실제 로봇이 움직입니다':'로봇 없이 (가상)',m.real?'· 거치대 · FSM '+FSM.run+' 확인\n· 주변을 비우고 E-STOP 을 손에\n· 그리퍼는 서비스를 켜고 카메라 숙임을 3 초 잽니다 — 로봇을 건드리지 마세요':'· 가짜 로봇 (DDS 도메인 1) — 실기와 섞이지 않음','시작');
+  const ok=await warn(m.label,m.real?'실제 로봇이 움직입니다':'로봇 없이 (가상)',m.real?'· 거치대 · FSM '+FSM.run+' 확인\n· 주변을 비우고 E-STOP 을 손에\n· 그리퍼는 서비스를 켜고 카메라 숙임을 3 초 잽니다 (다르면 경고만) — 로봇을 건드리지 마세요':'· 가짜 로봇 (DDS 도메인 1) — 실기와 섞이지 않음','시작');
   if(!ok)return;
   const qs=q?'&'+q:'';
   let r=await fetch('/app/'+id+'/start?x=1'+qs,{method:'POST'}),d=await r.json().catch(()=>({}));
@@ -1925,7 +1925,7 @@ function renderCards(){if(!ST)return;
 let INF={msg:'',loading:false},SELDS='';
 function dlDataset(){if(SELDS)location.href='/dataset/zip?name='+encodeURIComponent(SELDS);}
 async function inferStart(real){const md=$('inf-md').value,dev=$('inf-dev').value;if(!md)return;
-  if(!await warn('추론 시작',`${esc(md)} (${dev})`+(real?' — 실제 로봇이 움직입니다':' — 로봇 없이'),real?'· 거치대 · FSM '+FSM.run+' 확인\n· 주변을 비우고 E-STOP 을 손에\n· 그리퍼 서비스를 켜고 카메라 숙임을 3 초 잽니다':'· 가짜 로봇 · 가짜 카메라','시작'))return;
+  if(!await warn('추론 시작',`${esc(md)} (${dev})`+(real?' — 실제 로봇이 움직입니다':' — 로봇 없이'),real?'· 거치대 · FSM '+FSM.run+' 확인\n· 주변을 비우고 E-STOP 을 손에\n· 그리퍼 서비스를 켜고 카메라 숙임을 3 초 잽니다 (다르면 경고만)':'· 가짜 로봇 · 가짜 카메라','시작'))return;
   const body=JSON.stringify({model:md,device:dev,real});
   let r=await fetch('/infer/start',{method:'POST',headers:{'Content-Type':'application/json'},body}),d=await r.json().catch(()=>({}));
   if(r.status===409&&d.detail&&d.detail.conflicts){const cs=d.detail.conflicts;
