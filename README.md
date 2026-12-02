@@ -6,6 +6,7 @@
 
 - H2 전용입니다. 로봇 파일·설정은 `robots/h2/`, 공용 라이브러리는 `pitron/`, 서버는 `services/` · `apps/` (아래 디렉터리).
   `ROBOT` 환경변수는 안 줘도 됩니다 (기본 `h2`, 다른 값은 거부). G1 코드는 git 이력에 있습니다.
+- **처음 쓰는 사람 — 사용 가이드 (그림)** : [**docs/guide/README.md**](./docs/guide/README.md) (시작 · 설정 → 시뮬레이터 → 데이터 수집 · 보기 → 추론)
 - 설치 : [**INSTALL.md**](./INSTALL.md) · 가상환경 다시 만들기 : [**REBUILD_ENV.md**](./REBUILD_ENV.md) (스냅샷 `tools/env_snapshot.sh`)
 - H2 실측·근거·확인 필요 목록 : [**robots/h2/FACTS.md**](./robots/h2/FACTS.md)
 - 카메라 거치대·등판 손잡이 (3D 출력) : [`robots/h2/cad/`](./robots/h2/cad/) — `h2_print_all.step` 에 출력 부품 전부
