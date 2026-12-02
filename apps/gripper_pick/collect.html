@@ -145,7 +145,7 @@ input[type=file].in{width:100%}
 <div class="grid">
   <div class="col cams">
     <div class="card fill">
-      <div class="card-h">카메라 <span class="tag">머리 · 손목</span></div>
+      <div class="card-h">카메라 <span class="tag" id="cam-fps" title="카메라마다 실제로 들어오는 fps (최근 1 초) — 녹화는 30 Hz, 카메라가 느리면 같은 프레임이 겹쳐 들어감">머리 · 손목</span></div>
       <div class="card-b">
         <div class="camgrid">
           <div class="camcell"><img id="vhead" src="/video" alt="머리 카메라"><div class="camlbl">BODY · 머리 카메라</div></div>
@@ -489,6 +489,10 @@ function render() {
     $("prdybtn").disabled = allAt || x.active || st.busy || !!(st.policy && st.policy.running);
     if (!x.active && !r.pending && !allAt) $("start").disabled = true;
   } else { $("rdy").innerHTML = $("prdy").innerHTML = '<span class="sub">팔 상태 없음</span>'; $("rdybtn").disabled = $("prdybtn").disabled = $("defbtn").disabled = $("pdefbtn").disabled = true; }
+  if (st.cam_fps) {                                      // 카메라 실제 fps (최근 1 초) — 25 아래면 노란색
+    const short = { body: "BODY", wrist_left: "WRIST_L", wrist_right: "WRIST_R" };
+    $("cam-fps").innerHTML = Object.entries(st.cam_fps).map(([k, v]) => `${short[k] || k} <b class="${v != null && v < 25 ? "warn" : ""}">${v == null ? "-" : v.toFixed(0)}</b>`).join(" · ") + " fps";
+  }
   $("ptbl").innerHTML = st.table_z == null ? '<span class="warn">안 잼</span>' : `<span class="ok">z ${st.table_z.toFixed(3)} m</span>`;
   $("ptblbtn").disabled = !!(st.policy && st.policy.running) || x.active;
   const prepOk = rd && rd.right.at && rd.left.at && st.table_z != null;
@@ -644,6 +648,8 @@ async function showEp(ep) {
     <div style="margin-bottom:8px"><b>${ep}</b> · <span class="${m.ok ? "ok" : "bad"}">${m.ok ? "성공" : "실패"}</span>
       · 쓴 손 <b>${SIDE_SHORT[m.side] || m.side || "-"}</b> · ${epCur.n} 프레임 · ${m.duration_s} 초 · ${hhmm(m.created)}
       ${m.why ? `<span class="sub"> · 끝난 이유: ${m.why}</span>` : ""}</div>
+    ${epCur.fps_real ? `<div class="sub" style="margin:-4px 0 8px" title="녹화 = 30 Hz 틱 · 카메라 = 그 에피소드에서 실제로 바뀐 프레임 (같은 프레임이 겹치면 적게 나옴)">실제 fps — 녹화 <b>${epCur.fps_real.sample ?? "-"}</b>` +
+      epCur.cameras.map(c => { const v = epCur.fps_real[c]; return ` · ${c} <b class="${v != null && v < 25 ? "warn" : ""}">${v ?? "-"}</b>`; }).join("") + `</div>` : ""}
     <div id="epcams">${epCur.cameras.map(c => `<div><img data-cam="${c}" alt="${c}"><div class="camlbl">${c.toUpperCase()}</div></div>`).join("")}</div>
     <div class="ctlrow">
       <button class="btn primary" id="epplay">▶ 재생</button>

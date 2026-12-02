@@ -137,6 +137,7 @@ class RealCamera:
         self.K = (self.intr.fx, self.intr.fy, self.intr.ppx, self.intr.ppy)
         self.lk = threading.Lock()
         self.color, self.depth, self.t = None, None, 0.0
+        self.meter = rec.FpsMeter()                            # 실제 fps (화면 표시)
         self.depths = collections.deque(maxlen=DEPTH_FRAMES)   # 최근 깊이 프레임 (클릭 점 중앙값용)
         threading.Thread(target=self._loop, daemon=True).start()
 
@@ -152,6 +153,7 @@ class RealCamera:
                     self.depth = np.asanyarray(df.get_data()).copy()
                     self.depths.append(self.depth)
                     self.t = time.time()
+                self.meter.tick(self.t)
             except Exception as e:  # noqa: BLE001
                 print(f"[cam] 프레임 오류: {e}")
                 time.sleep(0.5)
@@ -1270,6 +1272,8 @@ def make_app(r: Runner):
                   "busy": r.busy(), "table_z": r.table_z, "speed": r.speed, "table_n": len(r.table_pts),
                   "tty": None if r.sim else len(glob.glob("/dev/ttyUSB*")),
                   "cam_pitch": r.cam_pitch.read() if r.cam_pitch else None,
+                  "cam_fps": {"body": r.cam.meter.fps() if hasattr(r.cam, "meter") else None,
+                              **({n: r.wrist.fps(n) for n in r.wrist.names()} if r.wrist and hasattr(r.wrist, "fps") else {})},
                   "cam_pitch_err": r.cam_pitch.err if r.cam_pitch else None,
                   "cam_pitch_lim": [CAM_PITCH_OK, CAM_PITCH_MAX],
                   "policy": {"loaded": r.pol.info(), **r.pol.state,

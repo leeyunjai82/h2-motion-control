@@ -40,13 +40,28 @@ EP_RE = formats.EPISODE_RE
 SIZES = ((320, 240), (640, 480), (800, 600), (640, 360))   # 손목 카메라 시도 순서 (size 를 주면 그 크기 먼저) — 그 크기 · 25 fps 이상으로 연 첫 값
 
 
+class FpsMeter:
+    """카메라 실제 fps (최근 1 초에 들어온 프레임 수). 1 초 넘게 안 들어오면 0."""
+    def __init__(self):
+        import collections
+        self.ts = collections.deque(maxlen=120)
+
+    def tick(self, t=None):
+        self.ts.append(time.time() if t is None else t)
+
+    def fps(self):
+        now = time.time()
+        n = sum(1 for t in self.ts if now - t <= 1.0)
+        return float(n) if self.ts and now - self.ts[-1] <= 1.0 else 0.0
+
+
 class WristCams:
     """gripper.yaml wrist_cams {이름: 장치 경로 또는 번호} — 각 카메라를 스레드로 계속 읽어 최신 프레임만 둠.
     못 연 카메라는 빠짐 (err 에 이유). MJPEG 로 SIZES 를 차례로 시도 — 장치가 지원 안 하는 크기를 받으면 가장 가까운
     크기(이 PC 의 USB_Camera 는 3264×2448 15 fps 일 수 있음)로 열려서, 실제로 열린 크기 · fps 를 보고 고름."""
     def __init__(self, cfg, fps=30, size=None):
         self.lk = threading.Lock()
-        self.frames, self.caps, self.err, self.size = {}, {}, {}, {}
+        self.frames, self.caps, self.err, self.size, self.meter = {}, {}, {}, {}, {}
         for name, dev in (cfg or {}).items():
             if dev in (None, ""):
                 continue
@@ -71,14 +86,17 @@ class WristCams:
             print(f"[wrist] {name}: {chosen[0]}×{chosen[1]} {chosen[2]:.0f} fps MJPG ({dev})")
             self.caps[name] = cap
             self.size[name] = (chosen[0], chosen[1])
+            self.meter[name] = FpsMeter()
             threading.Thread(target=self._loop, args=(name, cap), daemon=True).start()
 
     def _loop(self, name, cap):
         while True:
             ok, img = cap.read()
             if ok:
+                now = time.time()
                 with self.lk:
-                    self.frames[name] = (img, time.time())
+                    self.frames[name] = (img, now)
+                self.meter[name].tick(now)
             else:
                 self.err[name] = "읽기 실패"
                 time.sleep(0.2)
@@ -90,6 +108,10 @@ class WristCams:
         with self.lk:
             f = self.frames.get(name)
         return (None, 0.0) if f is None else (f[0].copy(), f[1])
+
+    def fps(self, name):
+        m = self.meter.get(name)
+        return m.fps() if m else None
 
 
 class FakeWristCams:
@@ -374,7 +396,20 @@ class Recorder:
         m = a["_meta"]
         cams = [k[len("jpeg_off_"):] for k in a if k.startswith("jpeg_off_")]
         st = a["state"]
+        # 실제 fps: 녹화 틱 (t) · 카메라마다 새 프레임 수 (같은 카메라 프레임을 다시 쓰면 JPEG 바이트가 같음 → 안 바뀐 틱)
+        t = a["t"]
+        dur = float(t[-1] - t[0]) if len(t) > 1 else 0.0
+        fps_real = {"sample": round((len(t) - 1) / dur, 1) if dur > 0 else None}
+        for k in cams:
+            off, jb = a[f"jpeg_off_{k}"], a[f"jpeg_{k}"]
+            new, prev = 0, None
+            for i in range(len(off) - 1):
+                b = jb[off[i]:off[i + 1]].tobytes()
+                new += b != prev
+                prev = b
+            fps_real[k] = round(max(0, new - 1) / dur, 1) if dur > 0 else None      # 0 = 계속 같은 프레임 (카메라 멈춤)
         return {"ep": ep, "meta": {k: m.get(k) for k in ("ok", "side", "n", "duration_s", "created", "result", "why", "auto_ok")},
+                "fps_real": fps_real,
                 "cameras": sorted(cams), "n": int(len(a["t"])), "t": [round(float(x), 3) for x in a["t"]],
                 "grip_q": {"left": [round(float(x), 3) for x in st[:, 7]], "right": [round(float(x), 3) for x in st[:, 15]]}}
 
