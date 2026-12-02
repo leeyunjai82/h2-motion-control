@@ -228,16 +228,17 @@ async function upload(f){
 }
 function refreshSel(last){
   for(const [id,arr,cur] of [['sel-ds',DS,curDs],['sel-md',MD,curMd]]){
-    const s=$(id);s.innerHTML=arr.map((x,i)=>`<option value="${i}">${esc(x.name)}${!x.local?' (zip)':String(x.file).startsWith('uploaded/')?' (올림)':''}</option>`).join('');
-    s.style.display=arr.length>1?'':'none';if(cur)s.value=arr.indexOf(cur);
+    const s=$(id);                                       // 고르기 전에는 아무것도 열지 않음 (고른 것만 보여 줌)
+    s.innerHTML=(cur?'':`<option value="">— 고르기 (${arr.length} 개) —</option>`)+
+      arr.map((x,i)=>`<option value="${i}">${esc(x.name)}${!x.local?' (zip)':String(x.file).startsWith('uploaded/')?' (올림)':''}</option>`).join('');
+    s.style.display=arr.length?'':'none';s.value=cur?arr.indexOf(cur):'';
   }
-  if(last&&last.kind==='model')selMd(last);else if(!curMd&&MD.length)selMd(MD[0]);
+  if(last&&last.kind==='model')selMd(last);
   if(last&&last.kind==='dataset')selDs(last);
-  else if(!curDs&&DS.length)selDs(DS.find(d=>curMd&&d.name===(curMd.h2||{}).dataset)||DS[0]);
   renderChecks();
 }
-$('sel-ds').onchange=e=>selDs(DS[+e.target.value]);
-$('sel-md').onchange=e=>selMd(MD[+e.target.value]);
+$('sel-ds').onchange=e=>{if(e.target.value!==''){selDs(DS[+e.target.value]);refreshSel();}};
+$('sel-md').onchange=e=>{if(e.target.value!==''){selMd(MD[+e.target.value]);refreshSel();}};
 
 const epsOf=ds=>ds.eps;
 async function delItem(k){
@@ -249,9 +250,8 @@ async function delItem(k){
   const r=await fetch('/api/item?f='+encodeURIComponent(f),{method:'DELETE'}),d=await r.json().catch(()=>({}));
   if(!r.ok){toast(d.detail||`HTTP ${r.status}`,true);return;}
   const arr=k==='ds'?DS:MD,i=arr.indexOf(it);if(i>=0)arr.splice(i,1);
-  if(!arr.length){location.reload();return;}
-  if(k==='ds'){curDs=null;selDs(DS[0]);}else{curMd=null;selMd(MD[0]);}
-  refreshSel();toast('지움: '+nm);}
+  const q=new URLSearchParams(location.search).get('embed');           // 지운 뒤 처음 화면 (고른 것 없음)
+  location.replace(location.pathname+(q?'?embed='+encodeURIComponent(q):''));}
 function selDs(ds){
   curDs=ds;P.ep=null;$('ds-del').style.display='';
   const eps=ds.episodes,fps=ds.fps||30,frames=eps.reduce((s,e)=>s+e.n,0);
@@ -270,7 +270,7 @@ function selDs(ds){
     <td>${esc(SIDE_KO[e.side]||e.side||'-')}</td><td class="num">${num(e.dur,1)}</td><td class="num">${e.n}</td><td>${esc(e.result||'')}</td></tr>`).join('');
   buildCams(ds);
   updateHero();renderChecks();
-  const first=ds.eps[0];if(first)openEp(first.id,false).then(()=>{if(REP()!=='off')play(true);});
+  play(false);const first=ds.eps[0];if(first)openEp(first.id,false);       // 첫 에피소드 첫 프레임만 — 재생은 [▶ 재생] · 목록 클릭
 }
 function selMd(md){
   curMd=md;$('md-del').style.display='';const h=md.h2||{},c=md.config||{},tr=md.train||{};
@@ -337,7 +337,7 @@ async function loadEp(ds,id){
 // 반복: 전체 (에피소드 차례로, 끝나면 처음부터) · 이 에피소드 · 끔 — 이 브라우저에 기억 (전시 PC 다시 켜도 그대로)
 const REP=()=>$('rep').value;
 try{const v=localStorage.getItem('act_viewer_rep');if(v)$('rep').value=v;}catch(e){}
-$('rep').onchange=()=>{try{localStorage.setItem('act_viewer_rep',REP());}catch(e){}if(REP()!=='off'&&P.ep&&!P.playing)play(true);};
+$('rep').onchange=()=>{try{localStorage.setItem('act_viewer_rep',REP());}catch(e){}};
 const P={ep:null,i:-1,clock:0,playing:false,speed:1,wait:0,drawn:-1};
 async function openEp(id,user){
   if(!curDs)return;
@@ -360,7 +360,7 @@ async function openEp(id,user){
 }
 function nextEp(id){const l=curDs.eps;if(!l.length)return null;const k=l.findIndex(e=>e.id===id);return l[(k+1)%l.length];}
 function play(on){P.playing=on;$('play').textContent=on?'❚❚ 멈춤':'▶ 재생';$('livedot').className='dot'+(on?' live':'');}
-function togglePlay(){if(P.ep&&P.i>=P.ep.n-1)P.clock=0;play(!P.playing);}
+function togglePlay(){if(!P.ep){toast('데이터셋을 먼저 고르세요',true);return;}if(P.i>=P.ep.n-1)P.clock=0;play(!P.playing);}
 $('slider').oninput=e=>{play(false);if(P.ep){P.clock=P.ep.t[+e.target.value]-P.ep.t0;setFrame(+e.target.value);}};
 
 function setFrame(i){
@@ -599,6 +599,7 @@ document.addEventListener('keydown',e=>{if(e.code==='Space'&&e.target.tagName!==
     for(const id of (new URLSearchParams(location.search).get('sel')||'').split(',').filter(Boolean)){
       const d=DS.find(x=>x.file===id),m=MD.find(x=>x.file===id);if(m)selMd(m);if(d)selDs(d);}
     refreshSel();
+    if(r.files.length&&!curDs&&!curMd)toast('위 데이터셋 · 모델 칸에서 고르세요');
     if(!r.files.length)toast(`데이터셋 · 모델 없음 — 이 PC 에서 수집 · 학습하거나 zip 을 끌어다 놓으세요 (${r.dir})`);
   }catch(e){toast('서버 응답 없음: '+e.message,true);}
 })();

@@ -20,16 +20,20 @@ FILE = os.path.join(paths.data_dir("settings"), "vr.json")
 _lk = threading.Lock()
 
 # 키 → (설명, 단위, 최소, 최대) — 범위는 소프트웨어 한계 (안전 거리를 너무 줄이지 않게). 하드웨어 정격 아님
+#   순서 = 화면 순서. 위 넷 = 자주 바꾸는 것, 아래 셋 = 안전 거리 (실제 공간에 맞출 때만 · 화면에서 접혀 있음)
 OBJ_MM = float(pc.P["object_mm"])
 FIELDS = {
-    "hand_offset_m": ("사람 손 → 로봇 손 위치 오프셋 [앞 · 바깥 · 위]", "m", -0.30, 0.30),
-    "grip_open_mm": ("트리거를 놓았을 때 그리퍼 벌림", "mm", OBJ_MM + 5.0, round(pc.gap_mm(pc.Q_HI), 1)),
-    "grip_close_pct": ("트리거를 끝까지 당겼을 때 그리퍼 닫힘 (0 = 완전 벌림 · 100 = 완전 닫힘)", "%", 0.0, 100.0),
-    "real_max_vel": ("관절 속도 기본값", "rad/s", 0.05, 1.0),
-    "arm_gap_m": ("양팔 사이 최소 거리", "m", 0.10, 0.30),
-    "back_limit_m": ("팔 · 그리퍼 뒤 한계 (pelvis x, 이보다 뒤면 그 손 멈춤)", "m", -0.20, 0.0),
-    "table_x_min_m": ("테이블 앞 끝 (이보다 앞에 있는 그리퍼만 테이블 높이 검사)", "m", 0.05, 0.25),
+    "real_max_vel": ("VR 조작 중 팔 관절 최대 속도 — 처음에는 0.3 이하", "rad/s", 0.05, 1.0),
+    "grip_open_mm": ("트리거를 놓았을 때 집게 간격", "mm", OBJ_MM + 5.0, round(pc.gap_mm(pc.Q_HI), 1)),
+    "grip_close_pct": ("트리거를 끝까지 당겼을 때 (0 = 완전 벌림 · 100 = 완전 닫힘)", "%", 0.0, 100.0),
+    "hand_offset_m": ("로봇 손 = 사람 손 + 이 값 [앞 · 바깥 · 위]", "m", -0.30, 0.30),
+    "arm_gap_m": ("양팔 (팔꿈치 · 손목 · 집게) 이 이보다 가까우면 그 손 멈춤", "m", 0.10, 0.30),
+    "back_limit_m": ("팔 · 그리퍼가 pelvis 기준 이보다 뒤로 가면 그 손 멈춤 (로봇 뒤 공간)", "m", -0.20, 0.0),
+    "table_x_min_m": ("테이블을 쟀을 때만 씀 — 이보다 앞에 있는 그리퍼만 테이블 높이 검사 (몸 옆으로 내린 손은 검사 안 함)", "m", 0.05, 0.25),
 }
+TITLE = {"real_max_vel": "관절 속도", "grip_open_mm": "그리퍼 벌림", "grip_close_pct": "그리퍼 닫힘", "hand_offset_m": "손 위치 보정",
+         "arm_gap_m": "양팔 최소 거리", "back_limit_m": "뒤 한계", "table_x_min_m": "테이블 앞 끝"}
+ADVANCED = ("arm_gap_m", "back_limit_m", "table_x_min_m")
 
 
 def defaults():
@@ -79,9 +83,9 @@ def check(k, v):
     try:
         x = round(float(v), 3)
     except (OverflowError, ValueError, TypeError):
-        raise ValueError(f"{FIELDS[k][0]}: 숫자가 아님")
+        raise ValueError(f"{TITLE[k]}: 숫자가 아님")
     if isinstance(v, bool) or not (lo <= x <= hi):
-        raise ValueError(f"{FIELDS[k][0]}: {lo} ~ {hi} {unit}")
+        raise ValueError(f"{TITLE[k]}: {lo} ~ {hi} {unit}")
     return x
 
 
@@ -124,7 +128,7 @@ def reset():
 def describe():
     """화면용: 값 · 기본값 · 범위 · 바꿨는지."""
     cur, base = get(), defaults()
-    out = {k: {"value": cur[k], "default": base[k], "label": FIELDS[k][0], "unit": FIELDS[k][1], "min": FIELDS[k][2],
-               "max": FIELDS[k][3], "changed": cur[k] != base[k]} for k in FIELDS}
+    out = {k: {"value": cur[k], "default": base[k], "title": TITLE[k], "label": FIELDS[k][0], "unit": FIELDS[k][1], "min": FIELDS[k][2],
+               "max": FIELDS[k][3], "changed": cur[k] != base[k], "adv": k in ADVANCED} for k in FIELDS}
     out["grip_close_pct"]["note"] = f"≈ {close_mm(cur['grip_close_pct']):.0f} mm (추정 — mm_per_rad 실측 전)"
     return out

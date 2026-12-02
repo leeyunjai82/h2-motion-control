@@ -408,6 +408,7 @@ class Job:
 
 fsm = FsmCtl()
 job = Job("app")            # 한 번에 하나만 (팔 · D435i 를 프로세스 하나만 쓸 수 있음)
+tool = Job("tool")          # 실기 전 점검 (로봇 없이 — 안전 점검 · 오프라인 평가), 실기 실행과 같이 안 돌림
 CUR_MODE = {"m": None}      # 지금 (또는 마지막) 실행한 모드
 
 
@@ -825,6 +826,8 @@ def start_mode(mid, replace=False, env=None):
     if SEQ["busy"]:
         raise HTTPException(409, "종료 진행 중")
     if m["real"]:
+        if tool.running():
+            raise HTTPException(409, f"실기 전 점검 실행 중 ({tool.label}) — 끝나거나 [점검 중지] 뒤 시작")
         if fsm.busy is not None:
             raise HTTPException(409, f"FSM {fsm.busy} 대기/전송 중")
         cur = fsm.read_fsm()
@@ -1043,6 +1046,7 @@ async def lifespan(app: FastAPI):
         print(f"[launcher] {VIEWER['msg']}")
     yield
     viewer_stop()
+    tools_stop()            # 실기 전 점검이 돌고 있으면 같이 끔
     # launcher 종료(Ctrl+C) 시 로봇 서버도 정상 종료 시퀀스로 정지.
     # 남겨두면 다음 start_robot.sh 의 sweep 이 SIGKILL 로 죽여 arm 제어권 반납이 생략된다.
     if busy():
@@ -1355,6 +1359,59 @@ def vr_settings_set(body: dict):
     return v.describe()
 
 
+# 실기 전 점검 (추론 화면) — tools/check_policy_safety.py · tools/eval_policy_offline.py 를 사용자 권한으로
+TOOLS = {"safety": ("안전 점검", "check_policy_safety.py"), "eval": ("오프라인 평가", "eval_policy_offline.py")}
+
+
+@app.post("/tools/run")
+def tools_run(body: dict):
+    from pitron.learning import model_store
+    k, name, dev = body.get("tool"), str(body.get("model") or ""), str(body.get("device") or "CPU")
+    if k not in TOOLS:
+        raise HTTPException(400, f"모르는 점검: {k}")
+    if not model_store.NAME_RE.match(name) or not os.path.isfile(os.path.join(model_store.MODEL_DIR, name, "config.json")):
+        raise HTTPException(400, f"모델 없음: {name}")
+    if dev not in ("CPU", "GPU", "NPU"):
+        raise HTTPException(400, f"장치: {dev}")
+    if tool.running():
+        raise HTTPException(409, f"점검 실행 중: {tool.label} — 끝나거나 [점검 중지] 뒤")
+    if real_running():
+        raise HTTPException(409, "실기 실행 중에는 점검 안 함 (CPU · 추론 장치를 같이 씀) — 먼저 정지")
+    label, script = TOOLS[k]
+    tool.start([sys.executable, "-u", os.path.join(ROOT, "tools", script), name, "--device", dev],
+               f"{label} · {name} · {dev}", as_user=True)
+    return {**tool.state(), "tool": k}
+
+
+@app.get("/tools/status")
+def tools_status():
+    return tool.state()
+
+
+@app.post("/tools/stop")
+def tools_stop():
+    p = tool.proc
+    if p is not None and p.poll() is None:
+        try:
+            os.killpg(p.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    return tool.state()
+
+
+def git_version():
+    """코드 버전 (설정 → 환경) — 미니 PC 가 git pull 을 받았는지 확인용."""
+    def g(*a):
+        r = subprocess.run(["git", "-c", f"safe.directory={ROOT}", "-C", ROOT, *a], capture_output=True, text=True, timeout=3)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    try:
+        head = g("log", "-1", "--format=%h|%cd|%s", "--date=format:%Y-%m-%d %H:%M")
+        dirty = bool(g("status", "--porcelain", "--untracked-files=no"))
+        return {"branch": g("rev-parse", "--abbrev-ref", "HEAD"), "head": head, "dirty": dirty}
+    except (OSError, subprocess.SubprocessError):
+        return {"branch": "", "head": "", "dirty": False}
+
+
 # 환경 상태 (설정 화면)
 @app.get("/env")
 def env_status():
@@ -1362,7 +1419,7 @@ def env_status():
     py, tpy = lerobot_env.python(), lerobot_env.train_python()
     return {"lerobot": {"python": py, "ok": os.path.isfile(py)}, "lerobot_train": {"python": tpy, "ok": os.path.isfile(tpy)},
             "viewer": VIEWER["msg"] or "-", "trainer_url": str(local_cfg().get("trainer_url") or "").strip(),
-            "robot": robot_env.ROBOT}
+            "robot": robot_env.ROBOT, "git": git_version()}
 
 
 # 모델 zip 올리기 (다른 PC 에서 학습한 model zip → data/policies/<이름>) — 홈 추론 칸
@@ -1596,7 +1653,11 @@ button.big{padding:16px 10px;font-size:15px}
 .chkframe.on{display:block}.chkframe iframe{width:100%;height:100%;border:0}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:12px}.kv>span:nth-child(odd){color:var(--dim)}.kv small{color:var(--dim);word-break:break-all}
 .kv .ok{color:var(--ok)}.kv .bad{color:var(--warn)}
-.vrf{display:flex;flex-direction:column;gap:10px}.vrf .fl.changed>span:first-child{color:var(--amber)}.vrf .sub{font-size:10.5px;color:var(--dim)}
+.vrf{display:flex;flex-direction:column;gap:0}.vrf .sub{font-size:10.5px;color:var(--dim);grid-column:1/-1}
+.vrf .vr{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:3px 12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.vrf .vl b{font-size:13px;color:var(--ink)}.vrf .vl small{display:block;font-size:10.5px;color:var(--dim);margin-top:2px}
+.vrf .vr.changed .vl b{color:var(--amber)}.vrf .vin{display:flex;gap:6px;align-items:center}.vrf .vin input{flex:1;min-width:0}.vrf .xyz input{min-width:0;padding:7px 5px}.vrf .vin span{font-size:11px;color:var(--dim);min-width:34px}
+.vrf details.adv>summary{padding:10px 0;cursor:pointer;font-size:12px;color:var(--dim)}
 .vrf input{font:inherit;font-size:13px;background:#0c1117;border:1px solid var(--line);color:var(--ink);padding:7px;border-radius:7px;width:100%}
 .vrf .xyz{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
 .modal{position:fixed;inset:0;background:#000b;display:none;align-items:center;justify-content:center;z-index:9}.modal.show{display:flex}
@@ -1711,11 +1772,17 @@ button.big{padding:16px 10px;font-size:15px}
             <button class="ok2 sm" onclick="$('inf-file').click()">⬆ 모델 zip 올리기</button></div>
           <label class="fl">추론 장치<select id="inf-dev"><option>CPU</option><option>NPU</option><option>GPU</option></select></label>
           <div class="fx" id="inf-x"></div>
+          <div class="fsec">② 실기 전 점검 — 로봇 없이 · 고른 모델 · 장치로</div>
+          <div class="row"><button class="ok2 sm" id="tl-safety" onclick="toolRun('safety')" style="flex:1">안전 점검<small>멈춤 장치 12 항목 · 가짜 팔</small></button>
+            <button class="ok2 sm" id="tl-eval" onclick="toolRun('eval')" style="flex:1">오프라인 평가<small>데이터셋 5 에피소드와 비교</small></button>
+            <button class="st sm" id="tl-stop" onclick="toolStop()" style="display:none">점검 중지</button></div>
+          <div class="state" id="tl-s">아직 안 함</div>
+          <pre id="tl-log" style="max-height:24vh;min-height:60px"></pre>
         </div>
         <div class="fcr">
-          <div class="fsec">② 시작</div>
+          <div class="fsec">③ 시작</div>
           <div class="grow" id="inf-b"></div>
-          <div class="fh">고른 모델을 불러온 채로 추론 화면이 뜸 → [정책 시작] (반복 가능) · 실기 전: tools/check_policy_safety.py · tools/eval_policy_offline.py</div>
+          <div class="fh">고른 모델을 불러온 채로 추론 화면이 뜸 → [정책 시작] · 실기는 ② 안전 점검 전부 PASS 뒤에</div>
         </div></div>
     </div>
     <!-- 기능 화면 (메뉴 항목마다 하나, JS 가 만듦) -->
@@ -1835,11 +1902,15 @@ function renderCheck(){if(!MENU||!ST)return;
 let VRS=null;
 async function loadVR(){try{VRS=await(await fetch('/vr/settings')).json();renderVR();}catch(e){$('vr-body').innerHTML=`<div class="note">VR 설정을 못 읽음: ${esc(e.message)}</div>`;}}
 function renderVR(){if(!VRS)return;
-  $('vr-body').innerHTML=Object.entries(VRS).map(([k,f])=>{
-    const inp=k==='hand_offset_m'?`<div class="xyz">${['앞','바깥','위'].map((n,i)=>`<input type="number" step="0.01" min="${f.min}" max="${f.max}" id="vs-${k}-${i}" value="${f.value[i]}" title="${n}">`).join('')}</div>`
-      :`<input type="number" step="${f.unit==='mm'||f.unit==='%'?1:0.01}" min="${f.min}" max="${f.max}" id="vs-${k}" value="${f.value}">`;
+  const row=([k,f])=>{                                   // 이름 (굵게) · 설명 | 값 · 단위 — 기본값과 다르면 주황
+    const inp=k==='hand_offset_m'?`<div class="xyz">${['앞','바깥','위'].map((n,i)=>`<input type="number" step="0.01" min="${f.min}" max="${f.max}" id="vs-${k}-${i}" value="${f.value[i]}" title="${n}" placeholder="${n}">`).join('')}</div>`
+      :`<div class="vin"><input type="number" step="${f.unit==='mm'||f.unit==='%'?1:0.01}" min="${f.min}" max="${f.max}" id="vs-${k}" value="${f.value}"><span>${esc(f.unit)}</span></div>`;
     const def=Array.isArray(f.default)?f.default.join(', '):f.default;
-    return `<label class="fl${f.changed?' changed':''}"><span>${esc(f.label)}${f.changed?' (바꿈)':''}</span>${inp}<span class="sub">${esc(f.unit)} · 범위 ${f.min} ~ ${f.max} · 기본 ${esc(def)}${k==='hand_offset_m'?' · [앞 · 바깥 · 위]':''}</span>${f.note?`<span class="sub">${esc(f.note)}</span>`:''}</label>`;}).join('');}
+    return `<div class="vr${f.changed?' changed':''}"><div class="vl"><b>${esc(f.title)}${f.changed?' · 바꿈':''}</b><small>${esc(f.label)}</small></div>${inp}
+      <div class="sub">기본 ${esc(def)} ${esc(f.unit)} · 범위 ${f.min} ~ ${f.max}${f.note?' · '+esc(f.note):''}</div></div>`;};
+  const all=Object.entries(VRS),adv=all.filter(([,f])=>f.adv),nAdv=adv.filter(([,f])=>f.changed).length;
+  $('vr-body').innerHTML=all.filter(([,f])=>!f.adv).map(row).join('')+
+    `<details class="adv"${nAdv?' open':''}><summary>안전 거리 (고급) — 실제 공간에 맞출 때만${nAdv?` · 바꾼 것 ${nAdv} 개`:''}</summary>${adv.map(row).join('')}</details>`;}
 async function vrSave(){if(!VRS)return;const ch={};
   for(const [k,f] of Object.entries(VRS)){const v=k==='hand_offset_m'?[0,1,2].map(i=>+$(`vs-${k}-${i}`).value):+$(`vs-${k}`).value;if(JSON.stringify(v)!==JSON.stringify(f.value))ch[k]=v;}
   if(!Object.keys(ch).length){toast('바뀐 값 없음');return;}
@@ -1848,9 +1919,29 @@ async function vrReset(){if(!confirm('VR 설정을 모두 기본값 (gripper.yam
   try{VRS=await post('/vr/settings',{reset:true});renderVR();toast('VR 설정 기본값으로');}catch(e){alert(e.message);}}
 async function loadEnv(){try{const e=await(await fetch('/env')).json();
   const ok=x=>x.ok?`<b class="ok">있음</b>`:`<b class="bad">없음</b>`;
-  $('env-body').innerHTML=`<span>로봇</span><b>${esc(e.robot)}</b><span>lerobot (수집 · 추론)</span><span>${ok(e.lerobot)} <small>${esc(e.lerobot.python)}</small></span>`+
+  const g=e.git||{},hd=(g.head||'').split('|');
+  $('env-body').innerHTML=`<span>코드 버전</span><span><b>${esc(hd[0]||'-')}</b> ${esc(hd[1]||'')} · ${esc(g.branch||'-')}${g.dirty?' · <b class="bad">고친 파일 있음 (git pull 전 확인)</b>':''}<br><small>${esc(hd.slice(2).join('|'))}</small></span>`+
+    `<span>로봇</span><b>${esc(e.robot)}</b><span>lerobot (수집 · 추론)</span><span>${ok(e.lerobot)} <small>${esc(e.lerobot.python)}</small></span>`+
     `<span>lerobot_train (학습)</span><span>${ok(e.lerobot_train)} <small>${esc(e.lerobot_train.python)}</small></span><span>데이터 보기</span><b>${esc(e.viewer)}</b>`+
     `<span>학습 PC (5090)</span><b>${e.trainer_url?`<a href="${esc(e.trainer_url)}" target="_blank">${esc(e.trainer_url)}</a>`:'- (config/local.yaml trainer_url)'}</b>`;}catch(e){}}
+
+// ---------- 실기 전 점검 (추론 카드 ②) ----------
+let TL=null;
+async function toolRun(k){const m=$('inf-md').value,d=$('inf-dev').value;if(!m){alert('모델을 먼저 고르세요');return;}
+  try{TL=await post('/tools/run',{tool:k,model:m,device:d});renderTool();}catch(e){alert(e.message);}}
+async function toolStop(){try{TL=await post('/tools/stop',{});renderTool();}catch(e){alert(e.message);}}
+function toolSummary(t){const L=t.log||[],has=x=>L.find(l=>l.includes(x));
+  const pass=has('전부 PASS'),fail=has('❌ FAIL'),ev=has('실기라면 멈췄을 에피소드'),out=has('결과:'),err=[...L].reverse().find(l=>l.includes('❌'));
+  if(t.running)return ['run',`${t.label} — 실행 중 (${Math.floor(t.elapsed)}초)`];
+  if(pass)return ['on','✓ 전부 PASS — '+t.label];
+  if(fail)return ['err',fail.replace(/^\[[^\]]*\]\s*/,'')+' — '+t.label];
+  if(ev){const n=+((ev.match(/에피소드 (\d+) \//)||[])[1]||0);return [t.rc===0&&n===0?'on':'err',(n?'⚠ ':'')+t.label+' — '+ev.replace(/^\[[^\]]*\]\s*/,'')+(out?' · '+out.replace(/^\[[^\]]*\]\s*/,''):'')];}
+  if(t.rc!==null&&t.rc!==undefined)return ['err',`${t.label} — 끝 (rc=${t.rc})`+(err?' · '+err.replace(/^\[[^\]]*\]\s*/,''):'')];
+  return ['','아직 안 함 — 실기 전에 ① 안전 점검 (전부 PASS 여야 실기) · ② 오프라인 평가 (데이터셋과 얼마나 비슷한지)'];}
+function renderTool(){if(!TL||!$('tl-s'))return;const [c,t]=toolSummary(TL);setState('tl-s',c,t);fill($('tl-log'),TL.log||[]);
+  $('tl-stop').style.display=TL.running?'':'none';const dis=TL.running||!!(ST&&ST.job.real&&ST.job.running);
+  $('tl-safety').disabled=dis;$('tl-eval').disabled=dis;}
+async function pollTool(){try{TL=await(await fetch('/tools/status')).json();renderTool();}catch(e){}}
 
 // ---------- 상태 ----------
 function setState(id,cls,txt){const el=$(id);el.className='state'+(cls?' '+cls:'');el.textContent=txt;}
@@ -1883,7 +1974,7 @@ async function poll(){try{const d=await(await fetch('/status')).json();ST=d;cons
   if(pend)setState('fsm-s','run',`FSM ${f.busy} — ${Math.ceil(f.remain)}초 후 전송`);else if(f.busy!==null)setState('fsm-s','run',`FSM ${f.busy} 전송 중…`);
   else if(f.result)setState('fsm-s',f.result[0]?'on':'err',f.result[1]);else setState('fsm-s','','대기');
   fill($('fsm-log'),f.log);
-  renderCheck();renderCards();render();
+  renderCheck();renderCards();render();pollTool();
 }catch(e){$('chip-fsm').className='chip err';$('chip-fsm').innerHTML='FSM <b>런처 연결 끊김</b>';}}
 // ---------- 수집 · 학습 · 추론 카드 ----------
 let SUM=null,TR=null;

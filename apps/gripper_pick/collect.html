@@ -32,6 +32,8 @@ body{font-family:'SF Mono',ui-monospace,'Cascadia Code',Menlo,monospace;backgrou
 .dsset{margin-top:10px;display:grid;grid-template-columns:auto 1fr;gap:6px 8px;align-items:center;font-size:12px}
 .dsset .in{width:100%}
 .dsset .lock{color:var(--dim)}
+.frm{display:grid;grid-template-columns:78px minmax(0,1fr);gap:8px 10px;align-items:center}   /* 이름 | 값 (중요 설정을 한 줄씩) */
+.frm>.mini{margin:0}.frm select.in{min-width:0}
 .grid{display:grid;grid-template-columns:5fr 3fr 3fr;gap:14px;padding:14px;flex:1;min-height:0;overflow:hidden}
 .col{display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0;overflow-y:auto;padding-right:2px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;flex:none}
@@ -64,7 +66,7 @@ pre.log{flex:1;min-height:80px;overflow:auto;background:#05080c;border:1px solid
 .btn.sm{padding:4px 9px;font-size:11px}
 .kbd{font-size:10px;font-weight:400;opacity:.7;margin-left:6px}
 .row{display:flex;gap:8px;align-items:center}.row>.grow{flex:1}
-.btns{display:flex;gap:8px;margin-top:10px}
+.btns{display:flex;gap:8px;margin-top:10px}.btns>.grow{flex:1}
 .hint{font-size:11px;color:var(--dim);margin-top:8px;line-height:1.5}.hint b{color:var(--ink);font-weight:400}
 .mini{font-size:10px;color:var(--dim);margin-bottom:3px;display:block}
 .in{background:#0c1117;border:1px solid var(--line);color:var(--ink);padding:6px 8px;border-radius:6px;font-family:inherit;font-size:12px}
@@ -96,7 +98,9 @@ input[type=file].in{width:100%}
 #vrm .top b{font-size:13px;color:var(--accent)}#vrm .top .btn{margin-left:auto}
 #vrm .fl{display:grid;grid-template-columns:1fr 230px;gap:4px 10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
 #vrm .fl .lb{font-size:12px}#vrm .fl .sub{grid-column:1/-1}
-#vrm .fl.changed .lb{color:var(--amber)}
+#vrm .fl .lb b{font-size:13px;color:var(--ink)}#vrm .fl .lb small{display:block;font-size:10.5px;color:var(--dim);margin-top:2px}
+#vrm .fl.changed .lb,#vrm .fl.changed .lb b{color:var(--amber)}
+#vrm details.adv>summary{padding:10px 14px;cursor:pointer;font-size:12px;color:var(--dim);border-bottom:1px solid var(--line)}
 #vrm .xyz{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
 #vrm .in{width:100%}
 #epm .box{position:absolute;inset:24px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;
@@ -158,19 +162,10 @@ input[type=file].in{width:100%}
     </div>
   </div>
 
+  <!-- 가운데 열 = 조작 (수집: VR 연결 · VR 조작 · 저장/버리기 · 추론: 추론 준비 · 추론) -->
   <div class="col">
-    <div class="card co">
-      <div class="card-h">에피소드 <span class="tag" id="ds-tag">-</span></div>
-      <div class="card-b">
-        <div class="big-num" id="next">—</div>
-        <div class="hint" id="dsinfo"></div>
-        <div id="dsset" class="dsset"></div>
-        <button class="btn" id="epopen" style="width:100%;margin-top:10px">수집 데이터 보기 (에피소드별) ▸</button>
-      </div>
-    </div>
-
     <div class="card co" id="vrc">
-      <div class="card-h">VR 연결 <span class="tag" id="vrc-tag">-</span></div>
+      <div class="card-h">① VR 연결 <span class="tag" id="vrc-tag">-</span></div>
       <div class="card-b">
         <div class="vrst">
           <span class="mini">연결 프로그램</span><span id="vrc-br">—</span>
@@ -186,20 +181,23 @@ input[type=file].in{width:100%}
         <div class="row" style="margin-top:8px">
           <span class="mini" style="margin:0">화면</span>
           <select class="in" id="vrc-disp"><option value="pass-through">pass-through (주변 보임)</option><option value="immersive">immersive (카메라 영상)</option></select>
-          <button class="btn sm" id="vrc-set" style="margin-left:auto">설정 ▸</button>
+          <button class="btn sm" id="vrc-set" style="margin-left:auto">VR 설정 ▸</button>
         </div>
         <div class="msg" id="vrc-msg"></div>
       </div>
     </div>
 
     <div class="card co" id="ctl">
-      <div class="card-h">VR 조작 <span class="tag" id="vr-tag">꺼짐</span></div>
+      <div class="card-h">② VR 조작 · 녹화 <span class="tag" id="vr-tag">꺼짐</span></div>
       <div class="card-b">
-        <div class="row">
-          <span class="mini" style="margin:0">관절 속도</span>
-          <select class="in" id="vel"><option>0.2</option><option selected>0.3</option><option>0.5</option></select>
-          <span class="sub">rad/s</span>
-          <label class="sw" style="margin-left:auto"><input type="checkbox" id="notable"><span class="tr"></span><span>테이블 검사 끔</span></label>
+        <div class="frm">
+          <span class="mini">시작 자세</span>
+          <div class="row"><span id="rdy" class="grow">—</span>
+            <button class="btn sm" id="rdybtn">준비 자세로</button>
+            <button class="btn sm" id="defbtn" title="robot.yaml default_arm_deg — FSM 703 이 잡는 자세 (팔 내림). 끝낼 때 · Damp 전에">기본 자세로</button></div>
+          <span class="mini">관절 속도</span>
+          <div class="row"><select class="in" id="vel"><option>0.2</option><option selected>0.3</option><option>0.5</option></select><span class="sub">rad/s</span>
+            <label class="sw" style="margin-left:auto"><input type="checkbox" id="notable"><span class="tr"></span><span>테이블 검사 끔</span></label></div>
         </div>
         <div class="btns">
           <button class="btn primary big" id="start">● 시작<span class="kbd">Space</span></button>
@@ -208,16 +206,12 @@ input[type=file].in{width:100%}
         <div class="msg" id="xrmsg">꺼짐</div>
         <div class="hands"><span class="hand" id="hr">오른손 —</span><span class="hand" id="hl">왼손 —</span></div>
         <div id="recline" class="msg"></div>
-        <div class="row" style="margin-top:12px">
-          <span class="mini" style="margin:0">시작 자세</span><span id="rdy" class="grow">—</span>
-          <button class="btn sm" id="rdybtn">준비 자세로</button>
-          <button class="btn sm" id="defbtn" title="robot.yaml default_arm_deg — FSM 703 이 잡는 자세 (팔 내림). 끝낼 때 · Damp 전에">기본 자세로</button>
-        </div>
+        <div class="hint">키보드: Space 시작 / 끝 · S 저장 · D 버리기 · 에피소드 보기 중에는 Space = 재생</div>
       </div>
     </div>
 
     <div class="card alert co" id="pend" style="display:none">
-      <div class="card-h">방금 에피소드 <span class="tag" style="color:var(--amber)">저장 / 버리기</span></div>
+      <div class="card-h">③ 방금 에피소드 <span class="tag" style="color:var(--amber)">저장 / 버리기</span></div>
       <div class="card-b">
         <div id="pinfo" class="msg" style="margin-top:0"></div>
         <div class="btns">
@@ -227,53 +221,38 @@ input[type=file].in{width:100%}
       </div>
     </div>
 
-    <div class="card fill">
-      <div class="card-h">기록 <span class="tag" id="log-tag">잡기 웹</span></div>
-      <div class="card-b"><pre class="log" id="log">—</pre></div>
-    </div>
-  </div>
-
-  <div class="col">
-    <div class="card co">
-      <div class="card-h">데이터셋 → 학습 PC</div>
-      <div class="card-b">
-        <a id="dl" class="btn primary" href="#" style="display:block">⬇ LeRobot v3 데이터셋 zip</a>
-        <div class="msg" id="v3st">—</div>
-        <div class="hint">저장한 성공 에피소드가 자동으로 LeRobot v3 (data/datasets/&lt;이름&gt;/lerobot) 에 들어감. 이 PC 에서 학습하면 zip 필요 없음, 다른 PC 에서 학습할 때만 이 zip 을 올림</div>
-      </div>
-    </div>
-
     <div class="card io" id="iprep">
-      <div class="card-h">추론 준비 <span class="tag" id="iprep-tag">-</span></div>
+      <div class="card-h">① 추론 준비 <span class="tag" id="iprep-tag">-</span></div>
       <div class="card-b">
-        <div class="row"><span class="mini" style="margin:0;min-width:64px">시작 자세</span><span id="prdy" class="grow">—</span>
-          <button class="btn sm" id="prdybtn">준비 자세로</button>
-          <button class="btn sm" id="pdefbtn" title="robot.yaml default_arm_deg — FSM 703 이 잡는 자세 (팔 내림). 끝낼 때 · Damp 전에">기본 자세로</button></div>
-        <div class="row" style="margin-top:8px"><span class="mini" style="margin:0;min-width:64px">테이블</span><span id="ptbl" class="grow">—</span>
-          <button class="btn sm" id="ptblbtn">테이블 재기</button><button class="btn sm" id="ptblclr">지우기</button></div>
+        <div class="frm">
+          <span class="mini">시작 자세</span>
+          <div class="row"><span id="prdy" class="grow">—</span>
+            <button class="btn sm" id="prdybtn">준비 자세로</button>
+            <button class="btn sm" id="pdefbtn" title="robot.yaml default_arm_deg — FSM 703 이 잡는 자세 (팔 내림). 끝낼 때 · Damp 전에">기본 자세로</button></div>
+          <span class="mini">테이블 (선택)</span>
+          <div class="row"><span id="ptbl" class="grow">—</span>
+            <button class="btn sm" id="ptblbtn">테이블 재기</button><button class="btn sm" id="ptblclr">지우기</button></div>
+        </div>
         <div class="hint" id="ptblhint">테이블을 재면 그리퍼가 테이블 + 5 mm 아래로 가면 멈춤 (안 재면 검사 없이 실행). [테이블 재기] → 머리 카메라 화면에서 테이블 빈 곳을 2–3 군데 클릭 (가상: 회색 격자 = 높이 0.14 m 평면)</div>
       </div>
     </div>
 
     <div class="card ic">
-      <div class="card-h">추론 <span class="tag" id="pol-tag">-</span></div>
+      <div class="card-h">② 추론 <span class="tag" id="pol-tag">-</span></div>
       <div class="card-b">
-        <span class="mini">모델 (이 PC 에서 학습한 모델은 자동으로 들어옴 · lerobot 정책 종류 상관없음)</span>
-        <select class="in" id="msel" style="width:100%"></select>
-        <div class="row" style="margin-top:8px">
-          <span class="mini" style="margin:0">장치</span>
-          <select class="in" id="mdev"><option>CPU</option><option>NPU</option><option>GPU</option></select>
-          <span class="mini" style="margin:0" title="모델에 정보가 없을 때만 씀">맞춤</span>
-          <select class="in" id="mfit"><option value="">모델 정보대로</option><option value="crop">자르기</option><option value="pad">검은 띠</option><option value="stretch">눌러 줄이기</option></select>
-          <button class="btn grow" id="mload">불러오기</button>
-        </div>
-        <div class="row" style="margin-top:6px">
-          <input class="in grow" type="file" id="mfile" accept=".zip" title="다른 PC 에서 학습한 model zip">
-          <button class="btn sm" id="mup">zip 올리기</button>
+        <div class="frm">
+          <span class="mini">모델</span><select class="in" id="msel" style="width:100%" title="이 PC 에서 학습한 모델은 자동으로 들어옴 · lerobot 정책 종류 상관없음"></select>
+          <span class="mini">장치</span>
+          <div class="row"><select class="in grow" id="mdev"><option>CPU</option><option>NPU</option><option>GPU</option></select>
+            <button class="btn primary grow" id="mload">불러오기</button></div>
+          <span class="mini" title="모델에 정보가 없을 때만 씀">영상 맞춤</span>
+          <select class="in" id="mfit" title="모델에 정보가 없을 때만 씀"><option value="">모델 정보대로</option><option value="crop">자르기</option><option value="pad">검은 띠</option><option value="stretch">눌러 줄이기</option></select>
+          <span class="mini">model zip</span>
+          <div class="row"><input class="in grow" type="file" id="mfile" accept=".zip" title="다른 PC 에서 학습한 model zip"><button class="btn sm" id="mup">올리기</button></div>
         </div>
         <div class="msg" id="minfo">불러온 모델 없음</div>
         <div class="sub" id="mcheck"></div>
-        <label class="sw" style="margin-top:10px"><input type="checkbox" id="prepeat" checked><span class="tr"></span><span>반복 — 정상으로 끝나면 다음 회 자동 (2 초 뒤)</span></label>
+        <label class="sw" style="margin-top:10px"><input type="checkbox" id="prepeat"><span class="tr"></span><span>반복 — 정상으로 끝나면 다음 회 자동 (2 초 뒤)</span></label>
         <div class="btns">
           <button class="btn primary big" id="pstart" disabled>▶ 정책 시작</button>
           <button class="btn warn big" id="pstop" disabled>■ 정지</button>
@@ -281,11 +260,32 @@ input[type=file].in{width:100%}
         <div class="msg" id="pstate"></div>
       </div>
     </div>
+  </div>
+
+  <!-- 오른쪽 열 = 상태 · 데이터 (데이터셋 · 로봇 · 기록) -->
+  <div class="col">
+    <div class="card co">
+      <div class="card-h">데이터셋 <span class="tag" id="ds-tag">-</span></div>
+      <div class="card-b">
+        <div class="big-num" id="next">—</div>
+        <div class="hint" id="dsinfo"></div>
+        <div id="dsset" class="dsset"></div>
+        <div class="btns">
+          <button class="btn grow" id="epopen">에피소드 보기 ▸</button>
+          <a id="dl" class="btn primary grow" href="#" title="저장한 성공 에피소드가 자동으로 LeRobot v3 (data/datasets/&lt;이름&gt;/lerobot) 에 들어감. 이 PC 에서 학습하면 zip 필요 없음, 다른 PC 에서 학습할 때만">⬇ LeRobot v3 zip</a>
+        </div>
+        <div class="msg" id="v3st">—</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">로봇 <span class="tag" id="robot-tag">-</span></div>
+      <div class="card-b"><div id="robot" style="font-size:12px;line-height:1.8">—</div></div>
+    </div>
 
     <div class="card fill">
-      <div class="card-h">로봇 <span class="tag" id="robot-tag">-</span></div>
-      <div class="card-b"><div id="robot" style="font-size:12px;line-height:1.8">—</div>
-        <div class="hint co" style="margin-top:auto">Space 시작 / 끝 · S 저장 · D 버리기 · 에피소드 보기 중에는 Space = 재생</div></div>
+      <div class="card-h">기록 <span class="tag" id="log-tag">잡기 웹</span></div>
+      <div class="card-b"><pre class="log" id="log">—</pre></div>
     </div>
   </div>
 </div>
@@ -752,15 +752,18 @@ $("vrc-quest").onclick = async () => { $("vrc-msg").textContent = "Quest 페이�
 $("vrc-disp").onchange = () => { if (VR && VR.bridge.running && confirm("화면 방식을 바꾸려면 다시 연결합니다. 지금 할까요?")) vrBridge("restart"); };
 function openVRSet() {
   if (!VR) return;
-  const rows = Object.entries(VR.settings).map(([k, f]) => {
+  const row = ([k, f]) => {                                       // 이름 (굵게) · 설명 | 값 · 단위 — 기본값과 다르면 주황
     const inp = k === "hand_offset_m"
-      ? `<div class="xyz">${["앞", "바깥", "위"].map((n, i) => `<input class="in" type="number" step="0.01" min="${f.min}" max="${f.max}" id="vs-${k}-${i}" value="${f.value[i]}" title="${n}">`).join("")}</div>`
-      : `<input class="in" type="number" step="${f.unit === "mm" || f.unit === "%" ? 1 : 0.01}" min="${f.min}" max="${f.max}" id="vs-${k}" value="${f.value}">`;
+      ? `<div class="xyz">${["앞", "바깥", "위"].map((n, i) => `<input class="in" type="number" step="0.01" min="${f.min}" max="${f.max}" id="vs-${k}-${i}" value="${f.value[i]}" title="${n}" placeholder="${n}">`).join("")}</div>`
+      : `<div class="row"><input class="in grow" type="number" step="${f.unit === "mm" || f.unit === "%" ? 1 : 0.01}" min="${f.min}" max="${f.max}" id="vs-${k}" value="${f.value}"><span class="sub">${f.unit}</span></div>`;
     const def = Array.isArray(f.default) ? f.default.join(", ") : f.default;
-    return `<div class="fl${f.changed ? " changed" : ""}"><span class="lb">${f.label}${f.changed ? " (바꿈)" : ""}</span>${inp}
-      <span class="sub">${f.unit} · 범위 ${f.min} ~ ${f.max} · 기본 ${def}${k === "hand_offset_m" ? " · [앞 · 바깥 · 위]" : ""}</span>${f.note ? `<span class="sub">${f.note}</span>` : ""}</div>`;
-  }).join("");
-  $("vrm-body").innerHTML = rows; $("vrm").style.display = "flex";
+    return `<div class="fl${f.changed ? " changed" : ""}"><span class="lb"><b>${f.title}</b>${f.changed ? " · 바꿈" : ""}<small>${f.label}</small></span>${inp}
+      <span class="sub">기본 ${def} ${f.unit} · 범위 ${f.min} ~ ${f.max}${f.note ? " · " + f.note : ""}</span></div>`;
+  };
+  const all = Object.entries(VR.settings), adv = all.filter(([, f]) => f.adv), nAdv = adv.filter(([, f]) => f.changed).length;
+  $("vrm-body").innerHTML = all.filter(([, f]) => !f.adv).map(row).join("") +
+    `<details class="adv"${nAdv ? " open" : ""}><summary>안전 거리 (고급) — 실제 공간에 맞출 때만${nAdv ? ` · 바꾼 것 ${nAdv} 개` : ""}</summary>${adv.map(row).join("")}</details>`;
+  $("vrm").style.display = "flex";
 }
 function closeVRSet() { $("vrm").style.display = "none"; }
 $("vrc-set").onclick = openVRSet; $("vrm-close").onclick = closeVRSet;
