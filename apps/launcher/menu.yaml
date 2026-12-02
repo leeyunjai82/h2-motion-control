@@ -27,7 +27,7 @@ sections:
         desc: VR 원격 조작으로 시연 에피소드를 모아 데이터셋에 저장 (가상 연습 = 로봇 없이)
         panel: collect
         modes: [collect, pick_sim]
-        tabs: [{title: 수집, page: "pick_web:/collect"}]
+        tabs: [{title: 수집, page: "pick_web:/collect?view=collect"}]   # 수집 전용 보기 (추론 칸 숨김)
       - id: train
         title: 학습
         sub: 데이터셋 → lerobot 모델
