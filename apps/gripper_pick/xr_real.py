@@ -7,7 +7,7 @@ xr_real.py — VR 조작 (xr_teleoperate H2 IK) → 실제 팔 · 그리퍼.  �
   시작은 사람이 잡기 웹 [VR 시작] 을 눌러야 함 (xr_virtual 은 세션이 열릴 때만 보냄).
 
   안전 (겹겹이):
-   - 시작 조건: 실기 팔 (카메라만 · 다른 동작 중이면 거부) · arm_server hold · 테이블을 잼 · 카메라 숙임 · 485 보드 · 앞 에피소드 결정
+   - 시작 조건: 실기 팔 (카메라만 · 다른 동작 중이면 거부) · arm_server hold · 485 보드 · 앞 에피소드 결정 (테이블 · 카메라 숙임은 경고만)
    - 팔 속도: arm_server 스트림 max_vel (기본 gripper.yaml xr_view.real_max_vel 0.3 rad/s, 상한 1.0)
    - 데드맨: 그립(중지)을 누른 손만 팔이 움직임. 그리퍼는 트리거만 따름 — 놓음 75 mm ~ 끝까지 42 mm (물건 50 mm 고정, 그 아래로 안 닫힘)
    - 손별 검사: 몸통 · 테이블 (잰 평면) · 다른 팔 · 뒤 한계 → 걸리면 그 손은 이번 명령을 버리고 그 자리
@@ -130,8 +130,9 @@ class XRTeleop:
                 raise HTTPException(409, "다른 동작 중")
             if r.rec.pending is not None:
                 raise HTTPException(409, "앞 에피소드를 [저장] 또는 [버리기] 먼저")
-            if r.table_plane is None and not no_table:
-                raise HTTPException(409, "테이블을 먼저 재세요 ([테이블 점 추가]) — 또는 [테이블 검사 끔] 체크 (테이블 없이 시험)")
+            if r.table_plane is None and not no_table:        # 안 쟀으면 테이블 검사 없이 (경고만, 2026-12-02)
+                no_table = True
+                r.say("⚠ 테이블 안 잼 — 테이블 검사 없이 VR 조작 (그리퍼가 테이블에 닿아도 멈추지 않음)")
             if not (0.0 < float(max_vel) <= MAX_VEL_CAP):
                 raise HTTPException(400, f"속도 0 ~ {MAX_VEL_CAP} rad/s")
             try:                         # 웹에서 바꾼 설정은 이번 세션부터 (조작 중에는 안 바뀜)

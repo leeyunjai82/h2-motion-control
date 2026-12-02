@@ -293,8 +293,6 @@ class PolicyRunner:
             bad.append("팔 실측 없음 (rt/lowstate · arm_server)")
         if self.grip_q() is None:
             bad.append("그리퍼 상태 없음")
-        if r.table_plane is None:                     # 정책 실행은 테이블 검사를 끌 수 없음
-            bad.append("테이블을 먼저 재세요 (잡기 웹 [테이블 점 추가]) — 정책 실행은 테이블 검사 없이 시작하지 않음")
         if q is not None:
             qm = self.mdl.to_model(q)
             off = [("왼팔" if s == "left" else "오른팔") for s in self.pc.SIDES if not self.pc.at_ready(self.mdl, qm, s)]
@@ -311,6 +309,8 @@ class PolicyRunner:
             w.append("관절 이름 정보 없음 (h2_model.json) — 이 로봇 데이터셋으로 학습한 모델인지 확인")
         if not self.tcp_box:
             w.append("작업 범위 (policy_tcp_box) 설정 없음 — 집게 위치 범위 검사 안 함")
+        if self.r.table_plane is None:                # 안 쟀으면 테이블 검사 없이 (경고만, 2026-12-02)
+            w.append("테이블 안 잼 — 테이블 검사 없이 실행 (그리퍼가 테이블에 닿아도 멈추지 않음)")
         cp = self.r.cam_pitch.read() if self.r.cam_pitch else None      # 경고만 (시작은 막지 않음, 2026-12-02)
         if cp is not None and abs(cp["diff"]) > 1.0:
             w.append(f"카메라 숙임 기준과 {cp['diff']:+.2f}° — 카메라로 잰 테이블 높이 · 모델 입력 영상이 수집 때와 다를 수 있음 (거치대를 맞추는 것을 권장)")

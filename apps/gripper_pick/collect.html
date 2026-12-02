@@ -251,7 +251,7 @@ input[type=file].in{width:100%}
           <button class="btn sm" id="pdefbtn" title="robot.yaml default_arm_deg — FSM 703 이 잡는 자세 (팔 내림). 끝낼 때 · Damp 전에">기본 자세로</button></div>
         <div class="row" style="margin-top:8px"><span class="mini" style="margin:0;min-width:64px">테이블</span><span id="ptbl" class="grow">—</span>
           <button class="btn sm" id="ptblbtn">테이블 재기</button><button class="btn sm" id="ptblclr">지우기</button></div>
-        <div class="hint" id="ptblhint">[테이블 재기] → 머리 카메라 화면에서 테이블 빈 곳을 2–3 군데 클릭 (가상: 회색 격자 = 높이 0.14 m 평면)</div>
+        <div class="hint" id="ptblhint">테이블을 재면 그리퍼가 테이블 + 5 mm 아래로 가면 멈춤 (안 재면 검사 없이 실행). [테이블 재기] → 머리 카메라 화면에서 테이블 빈 곳을 2–3 군데 클릭 (가상: 회색 격자 = 높이 0.14 m 평면)</div>
       </div>
     </div>
 
@@ -493,10 +493,10 @@ function render() {
     const short = { body: "BODY", wrist_left: "WRIST_L", wrist_right: "WRIST_R" };
     $("cam-fps").innerHTML = Object.entries(st.cam_fps).map(([k, v]) => `${short[k] || k} <b class="${v != null && v < 25 ? "warn" : ""}">${v == null ? "-" : v.toFixed(0)}</b>`).join(" · ") + " fps";
   }
-  $("ptbl").innerHTML = st.table_z == null ? '<span class="warn">안 잼</span>' : `<span class="ok">z ${st.table_z.toFixed(3)} m</span>`;
+  $("ptbl").innerHTML = st.table_z == null ? '<span class="warn">안 잼 — 테이블 검사 없이 실행</span>' : `<span class="ok">z ${st.table_z.toFixed(3)} m</span>`;
   $("ptblbtn").disabled = !!(st.policy && st.policy.running) || x.active;
-  const prepOk = rd && rd.right.at && rd.left.at && st.table_z != null;
-  $("iprep-tag").textContent = prepOk ? "준비됨" : "준비 필요";
+  const prepOk = rd && rd.right.at && rd.left.at;
+  $("iprep-tag").textContent = prepOk ? (st.table_z != null ? "준비됨" : "준비됨 · 테이블 검사 없음") : "준비 필요";
   $("xrmsg").innerHTML = x.active ? `<span class="ok">● ${x.msg}</span> · 명령 ${x.n}`
     : ret ? `<span class="warn">● ${st.stage}</span> <span class="sub">(녹화 중 · 멈추려면 Space)</span>`
     : `<span class="sub">${x.msg}</span>` + (st.stage && /복귀/.test(st.stage) ? ` <span class="sub">· ${st.stage}</span>` : "");

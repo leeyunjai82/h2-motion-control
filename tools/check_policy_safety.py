@@ -20,7 +20,7 @@ check_policy_safety.py — 실기 전 정책 실행기 안전 점검 (로봇 · 
     8  몸통 · 양팔 · 뒤 한계 → 멈춤
     9  그리퍼 조임 제한     지금 손가락보다 squeeze 만큼만 더 조임
    10  [정지]               → 멈춤, /stream/end 뒤 팔 명령 없음, 추론 중이어도 프로세스는 살아 있고 다음 시작 됨
-   11  시작 조건            준비 자세가 아니면 · 테이블을 안 쟀으면 시작 거부
+   11  시작 조건            준비 자세가 아니면 시작 거부 · 테이블을 안 쟀으면 경고 (시작은 됨, 2026-12-02)
    12  추론 무응답          → 멈춤 + 추론 프로세스 끔 + 다시 불러오기 요구
 """
 import argparse
@@ -277,15 +277,9 @@ def main():
     result("11 준비 자세 아님 → 시작 거부", any("준비 자세" in b for b in bad), "; ".join(bad)[:120])
     r.arm_q = q_ready
     r.table_plane = None
-    bad = R.check()
-    try:
-        R.start()
-        started = True
-        R.stop()
-        R.th.join(30)
-    except RuntimeError:
-        started = False
-    result("11 테이블 안 잼 → 시작 거부", (not started) and any("테이블" in b for b in bad), "; ".join(bad)[:120])
+    bad, wn = R.check(), R.warnings()
+    result("11 테이블 안 잼 → 경고 (시작은 됨)", not any("테이블" in b for b in bad) and any("테이블" in w for w in wn),
+           "; ".join(w for w in wn if "테이블" in w)[:120])
     r.table_plane = TABLE_OK
     # 12 추론 무응답 — 답을 안 주는 추론 흉내
     only()
