@@ -1588,13 +1588,14 @@ button.big{padding:16px 10px;font-size:15px}
             <div><b>IK</b><span>손 위치 · 자세를 목표로 팔을 움직임</span></div>
             <div><b>모션</b><span>자세를 이어 모션을 만들고 저장 · 재생</span></div>
             <div><b>3D</b><span>URDF 로봇 3D 화면 (위 3D 탭)</span></div>
-            <div><b>가짜 로봇</b><span>DDS 도메인 1 — 실제 로봇과 섞이지 않음, 로봇 없이 연습</span></div>
+            <div><b>가상</b><span>가짜 로봇 (DDS 도메인 1) — 실제 로봇과 섞이지 않음, 로봇 없이 연습</span></div>
+            <div><b>실기</b><span>실제 로봇 팔이 움직임 — FSM 703 · 거치대 · E-STOP. 슬라이더 · IK 는 천천히</span></div>
           </div>
         </div>
         <div class="fcr">
           <div class="fsec">② 시작</div>
           <div class="grow" id="sim-b"></div>
-          <div class="fh">실기 모터 번호 확인은 설정 화면에서</div>
+          <div class="fh">모터 번호 확인은 설정 화면에서 · 실기는 3D 화면과 실제 팔을 같이 보면서</div>
         </div></div>
       <div class="fc" id="fc-collect">
         <div class="fcl">
@@ -1822,7 +1823,8 @@ function renderCards(){if(!ST)return;
   const nr=needRobot(),dsets=SUM?SUM.datasets:[],ups=SUM?(SUM.uploaded||[]):[],ms=SUM?SUM.models:[];
   const robotTip=nr?' — 로봇 준비 필요 (설정 → FSM '+FSM.run+')':'';
   // 시뮬레이터
-  setHTML('sim-b',`<div class="row">`+btn('ok2','시뮬레이터 시작','로봇 없이 · 가짜 로봇 (DDS 도메인 1)',"appStart('editor_virtual')",ST.seq.busy)+`</div>`);
+  setHTML('sim-b',`<div class="row">`+btn('go','실기로 시작','실제 로봇 팔이 움직임'+robotTip,"appStart('editor_real')",nr||ST.seq.busy)+
+    btn('ok2','시뮬레이터 시작','로봇 없이 · 가짜 로봇 (DDS 도메인 1)',"appStart('editor_virtual')",ST.seq.busy)+`</div>`);
   // 수집
   const cn=$('col-name');if(!cn.value&&!SELDS&&dsets[0]){SELDS=dsets[0].name;cn.value=SELDS;}
   setHTML('col-list',dsets.length?dsets.map(d=>`<div class="ds ${d.name===SELDS?'sel':''}" onclick="SELDS='${esc(d.name)}';$('col-name').value=SELDS;renderCards()"><span>${esc(d.name)}</span><span>${d.ok}/${d.total} · ${esc((d.last||'').slice(5,16).replace('T',' '))}</span></div>`).join(''):'<div class="em">아직 없음 — 새 이름을 넣고 시작</div>');

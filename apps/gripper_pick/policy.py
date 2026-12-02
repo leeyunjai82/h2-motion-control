@@ -54,7 +54,7 @@ DEFAULTS = {
                              #   VR 수집 0.3 rad/s = 한 틱 0.01 rad — 15 배 여유. 작아서 중간 경로도 끝 목표 검사로 덮임
     "floor_clear": 0.005,    # 그리퍼 ↔ 테이블 최소 [m]
     "track_abort_deg": 15.0,
-    "server_max_vel": 0.5,   # arm_server /stream 관절 속도 상한 [rad/s] (VR 수집 기본 0.3 — 학습 데이터보다 크게 빠르지 않게)
+    "server_max_vel": 0.3,   # arm_server /stream 관절 속도 상한 [rad/s] — VR 수집 기본과 같게 (학습 데이터보다 빠르지 않게, 첫 실기 2026-12-02)
     "hold_end_s": 1.0,       # 준비 자세에 이만큼 머물면 한 회 끝
     "min_run_s": 8.0,        # 시작 직후는 끝 판정 안 함 (시작도 준비 자세라서)
     "repeat_gap_s": 2.0,     # 반복 실행: 한 회가 정상으로 끝난 뒤 다음 회까지 쉬는 시간 [s]
