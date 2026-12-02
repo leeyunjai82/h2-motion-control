@@ -37,6 +37,8 @@ UI:
 
 import os
 import asyncio
+import concurrent.futures
+import threading
 from typing import Any, List, Optional
 
 import uvicorn
@@ -62,6 +64,10 @@ from unitree_sdk2py.core.channel import ChannelFactoryInitialize
 from pitron.drivers.arm.arm_controller_wrapper import (JOINT_INFO, JOINT_NAMES,
                                          GLOBAL_TO_INTERNAL)
 from pitron.core.arm_http import ArmHttpClient
+
+MAX_VEL = float(robot_env.CFG["gains"]["editor_max_vel"])   # 팔 관절 최대 속도 [rad/s] — 마우스 이동 · IK · 타임라인 재생 (robot.yaml)
+if not (0.0 < MAX_VEL <= 1.0):
+    raise SystemExit(f"[editor] robot.yaml gains.editor_max_vel {MAX_VEL} — 0 초과 1.0 이하 rad/s")
 
 
 # ==========================================
@@ -136,12 +142,12 @@ async def emergency_stop():
 
 
 def _move_ik(left_xyz, right_xyz, left_rpy, right_rpy, duration):
-    """arm_server /hands 호출 (rpy는 deg). 완료까지 블로킹."""
+    """arm_server /hands 호출 (rpy는 deg). 완료까지 블로킹. 관절 속도는 MAX_VEL 이하 (arm_server 가 틱마다 자름)."""
     import json as _json
     import urllib.request as _u
     body = {"left_xyz": [float(v) for v in left_xyz],
             "right_xyz": [float(v) for v in right_xyz],
-            "duration": float(duration), "frequency": 100}
+            "duration": float(duration), "frequency": 100, "max_vel": MAX_VEL}
     if left_rpy and any(v != 0 for v in left_rpy):
         body["left_rpy"] = [float(v) for v in left_rpy]
     if right_rpy and any(v != 0 for v in right_rpy):
@@ -149,8 +155,62 @@ def _move_ik(left_xyz, right_xyz, left_rpy, right_rpy, duration):
     req = _u.Request(ports.url("arm_server", "/hands"),
                      data=_json.dumps(body).encode(),
                      headers={"Content-Type": "application/json"}, method="POST")
-    with _u.urlopen(req, timeout=duration + 30.0) as r:
+    with _u.urlopen(req, timeout=duration + 30.0 + 1.5 * 2 * np.pi / MAX_VEL) as r:
         return _json.loads(r.read())
+
+
+class Follower:
+    """마우스로 끄는 동안 (관절 슬라이더 · IK) — 가장 최근 목표만, 하나씩 MAX_VEL 로.
+    arm_server 는 동작 중 새 명령을 409 로 거부하므로, 앞 동작이 끝나면 그때의 최신 목표로 감 (중간 목표는 건너뜀)."""
+
+    def __init__(self):
+        self.lk = threading.Lock()
+        self.ev = threading.Event()
+        self.job = None                      # (종류, 내용, Future)
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def submit(self, kind, data, merge=False):
+        fut = concurrent.futures.Future()
+        with self.lk:
+            old = self.job
+            if old is not None:
+                if merge and old[0] == kind:
+                    data = {**old[1], **data}
+                old[2].set_result("superseded")
+            self.job = (kind, data, fut)
+            self.ev.set()
+        return fut
+
+    def clear(self):
+        with self.lk:
+            if self.job is not None:
+                self.job[2].set_result("cancelled")
+                self.job = None
+
+    def _run(self):
+        while True:
+            self.ev.wait()
+            with self.lk:
+                job, self.job = self.job, None
+                self.ev.clear()
+            if job is None:
+                continue
+            kind, data, fut = job
+            try:
+                if kind == "joint":              # data = {내부 관절 번호: deg} — 나머지 관절은 지금 목표 그대로
+                    targets = np.degrees(arm.arm_ctrl.q_target).tolist()
+                    for i, d in data.items():
+                        targets[i] = d
+                    arm.move_joints_smooth(targets, 0.5, max_vel=MAX_VEL)
+                else:
+                    _move_ik(data["left_xyz"], data["right_xyz"], data["left_rpy"], data["right_rpy"], data["duration"])
+                fut.set_result("ok")
+            except Exception as e:  # noqa: BLE001 — 409 (다른 동작 중) 등은 화면에 표시
+                print(f"[이동] {kind} 실패: {e}")
+                fut.set_result(f"error: {e}")
+
+
+FOLLOW = Follower()
 
 
 # ==========================================
@@ -197,6 +257,28 @@ async def get_joint_info():
             "joint_names": JOINT_NAMES}
 
 
+@app.get("/joint_state")
+async def joint_state():
+    """화면 슬라이더를 실제 자세에 맞추는 용도 — 실측 관절 [deg, 슬롯 번호 15–28] · 손 위치 · 방향 (arm_server /hands_pose)."""
+    if not arm:
+        return {"status": "error", "message": "arm_server 미연결"}
+    loop = asyncio.get_running_loop()
+
+    def _read():
+        import json as _json
+        import urllib.request as _u
+        meas = np.degrees(arm.arm_ctrl.get_current_dual_arm_q())
+        with _u.urlopen(ports.url("arm_server", "/hands_pose"), timeout=2.0) as r:
+            hands = _json.loads(r.read())
+        return meas, hands
+    try:
+        meas, hands = await loop.run_in_executor(None, _read)
+    except Exception as e:  # noqa: BLE001
+        return {"status": "error", "message": str(e)}
+    return {"status": "success", "max_vel": MAX_VEL,
+            "deg": {str(g): round(float(meas[GLOBAL_TO_INTERNAL[g]]), 1) for g in range(15, 29)}, "hands": hands}
+
+
 @app.post("/set_motor")
 async def set_motor(command: MotorCommand):
     """단일 팔 모터 (15~28). 현재 타겟 기준 한 축만 변경. 허리(0~2)는 H2 에서 명령하지 않음."""
@@ -204,14 +286,11 @@ async def set_motor(command: MotorCommand):
         return {"status": "error", "message": "arm_server 미연결"}
     try:
         loop = asyncio.get_running_loop()
-        idx, deg, dur = command.motor_index, command.target_degree, command.duration
-        if 15 <= idx <= 28:
-            targets = np.degrees(arm.arm_ctrl.q_target).tolist()
-            targets[GLOBAL_TO_INTERNAL[idx]] = deg
-            await loop.run_in_executor(None, arm.move_joints_smooth, targets, dur)
-        else:
+        idx, deg = command.motor_index, command.target_degree
+        if not 15 <= idx <= 28:
             return {"status": "error", "message": f"invalid index: {idx}"}
-        return {"status": "success"}
+        res = await asyncio.wrap_future(FOLLOW.submit("joint", {GLOBAL_TO_INTERNAL[idx]: float(deg)}, merge=True))
+        return {"status": "error", "message": res} if res.startswith("error") else {"status": "success", "result": res}
     except Exception as e:
         print(f"[set_motor Error] {e}")
         return {"status": "error", "message": str(e)}
@@ -225,8 +304,8 @@ async def set_all_motors(command: AllMotorsCommand):
         return {"status": "error", "message": "target_degrees must have 14 elements"}
     try:
         loop = asyncio.get_running_loop()
-        await loop.run_in_executor(None, arm.move_joints_smooth,
-                                   command.target_degrees, command.duration)
+        FOLLOW.clear()
+        await loop.run_in_executor(None, lambda: arm.move_joints_smooth(command.target_degrees, command.duration, max_vel=MAX_VEL))
         return {"status": "success"}
     except Exception as e:
         return {"status": "error", "message": str(e)}
@@ -254,10 +333,11 @@ async def set_ik(command: IKMoveCommand):
     left_rpy = command.left_rpy or [0.0, 0.0, 0.0]
     right_rpy = command.right_rpy or [0.0, 0.0, 0.0]
     try:
-        loop = asyncio.get_running_loop()
-        await loop.run_in_executor(None, _move_ik, command.left_xyz,
-                                   command.right_xyz, left_rpy, right_rpy,
-                                   command.duration)
+        res = await asyncio.wrap_future(FOLLOW.submit("ik", {"left_xyz": command.left_xyz, "right_xyz": command.right_xyz,
+                                                            "left_rpy": left_rpy, "right_rpy": right_rpy,
+                                                            "duration": command.duration}))
+        if res.startswith("error"):
+            return {"status": "error", "message": res}
         current_ik_position = {"left": command.left_xyz, "right": command.right_xyz}
         current_rpy = {"left": left_rpy, "right": right_rpy}
         return {"status": "success"}
@@ -272,6 +352,7 @@ async def go_home():
     global current_ik_position, current_rpy
     if not arm:
         return {"status": "error", "message": "arm_server 미연결"}
+    FOLLOW.clear()
     loop = asyncio.get_running_loop()
     await loop.run_in_executor(None, _move_ik, IK_HOME_LEFT, IK_HOME_RIGHT,
                                [0, 0, 0], [0, 0, 0], 1.5)
@@ -288,7 +369,8 @@ async def go_home():
 async def set_motion(motion_sequence: List[MotionFrame]):
     global STOP_REQUESTED, current_ik_position, current_rpy
     STOP_REQUESTED = False
-    print(f"[모션] 시작: {len(motion_sequence)}개 프레임")
+    FOLLOW.clear()
+    print(f"[모션] 시작: {len(motion_sequence)}개 프레임 (관절 최대 {MAX_VEL} rad/s — 더 빠른 프레임은 시간을 늘림)")
     loop = asyncio.get_running_loop()
 
     for i, frame in enumerate(motion_sequence):
@@ -335,7 +417,7 @@ async def set_motion(motion_sequence: List[MotionFrame]):
                 elif 3 <= t.motor_index <= 16:
                     # 구버전 호환 (내부 인덱스로 저장된 모션 파일)
                     arm_targets[t.motor_index] = t.target_degree
-            await loop.run_in_executor(None, arm.move_joints_smooth, arm_targets, frame.duration)
+            await loop.run_in_executor(None, lambda: arm.move_joints_smooth(arm_targets, frame.duration, max_vel=MAX_VEL))
             did_arm = True
 
         if not did_arm:
@@ -354,6 +436,7 @@ async def stop_motion():
     global STOP_REQUESTED
     print("[정지] 요청")
     STOP_REQUESTED = True
+    FOLLOW.clear()
     await emergency_stop()
     return {"status": "success"}
 

@@ -87,6 +87,7 @@ _stream_pin = None                 # (model, data) — IK 축소 모델 (q 순�
 class JointsReq(BaseModel):
     deg: List[float]               # 14개 (좌7+우7)
     duration: float = 2.0
+    max_vel: Optional[float] = None   # [rad/s] 있으면 최고 관절 속도가 이 값 이하가 되게 시간을 늘림 (모션 에디터)
 
 class WaistReq(BaseModel):
     yaw: float = 0.0               # deg
@@ -107,6 +108,7 @@ class HandsReq(BaseModel):
     right_rpy: Optional[List[float]] = None
     duration: float = 2.0
     frequency: int = 100
+    max_vel: Optional[float] = None   # [rad/s] 있으면 틱마다 관절 변화량을 자름 (모션 에디터)
 
 class RampReq(BaseModel):
     duration: float = 2.0
@@ -141,6 +143,11 @@ def _quat_from(quat, rpy):
     if rpy and any(v != 0 for v in rpy):
         return _rpy_to_quat(*rpy)
     return None
+
+
+def _check_max_vel(v):
+    if v is not None and not (0.0 < float(v) <= STREAM_VEL_CAP):
+        raise HTTPException(400, f"max_vel 은 0 초과 {STREAM_VEL_CAP} rad/s 이하")
 
 
 def _acquire_or_409(*locks):
@@ -286,8 +293,9 @@ async def joints(req: JointsReq):
         raise HTTPException(503, "Arm 미초기화")
     if len(req.deg) != 14:
         raise HTTPException(400, "deg 는 14개")
+    _check_max_vel(req.max_vel)
     locks = _acquire_or_409(_arm_lock)
-    await _run_blocking(locks, arm.move_joints_smooth, list(req.deg), req.duration)
+    await _run_blocking(locks, lambda: arm.move_joints_smooth(list(req.deg), req.duration, max_vel=req.max_vel))
     return {"ok": True}
 
 
@@ -309,6 +317,24 @@ def _head_state(target=None):
     t = c.get_head_target() if target is None else target
     return {"ok": True, "target": [round(float(v), 2) for v in np.degrees(t)],
             "meas": [round(float(v), 2) for v in np.degrees(c.get_head_q())]}
+
+
+@app.get("/hands_pose")
+async def hands_pose():
+    """지금 손 위치 [m] · 방향 rpy [deg] (실측 관절 → /hands 와 같은 IK 프레임, rpy 는 /hands 의 rpy 와 같은 규약)."""
+    if not arm or not arm.arm_ctrl:
+        raise HTTPException(503, "Arm 미초기화")
+    ik = arm.arm_ik.reduced_robot
+    q = np.asarray(arm.arm_ctrl.get_current_dual_arm_q(), dtype=float)
+    data = ik.model.createData()
+    pin.forwardKinematics(ik.model, data, q)
+    pin.updateFramePlacements(ik.model, data)
+    out = {}
+    for side, fid in (("left", arm.arm_ik.L_hand_id), ("right", arm.arm_ik.R_hand_id)):
+        M = data.oMf[fid]
+        out[side + "_xyz"] = np.round(M.translation, 4).tolist()
+        out[side + "_rpy"] = np.round(np.degrees(pin.rpy.matrixToRpy(M.rotation)), 1).tolist()
+    return out
 
 
 @app.get("/head")
@@ -336,13 +362,14 @@ async def head(req: HeadReq):
 async def hands(req: HandsReq):
     if not arm:
         raise HTTPException(503, "Arm 미초기화")
+    _check_max_vel(req.max_vel)
     l_rot = _quat_from(req.left_quat, req.left_rpy)
     r_rot = _quat_from(req.right_quat, req.right_rpy)
     locks = _acquire_or_409(_arm_lock)
 
     def _do():
         arm.move_hands(list(req.left_xyz), list(req.right_xyz),
-                       l_rot, r_rot, req.duration, req.frequency)
+                       l_rot, r_rot, req.duration, req.frequency, max_vel=req.max_vel)
     await _run_blocking(locks, _do)
     return {"ok": True}
 

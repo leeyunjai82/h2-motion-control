@@ -199,7 +199,7 @@ body{font-family:var(--font-sans);background:var(--bg-primary);color:var(--text-
           <label for="save-pose-checkbox" id="save-pose-label">포함 (현재 모드 기준)</label></div></div>
       <div><label>안전 모드 (관절)</label>
         <div class="checkbox-item"><input type="checkbox" id="safe-mode-checkbox" checked>
-          <label for="safe-mode-checkbox">x0.5 제한</label></div></div>
+          <label for="safe-mode-checkbox">x0.5 제한</label></div><div class="sub" id="vel-note" style="font-size:11px;opacity:.7;margin-top:4px">관절 최대 - rad/s</div></div>
     </div>
     <div class="btn-group"><button id="add-frame-btn" class="btn">프레임 추가</button></div>
     <div id="timeline-container">
@@ -224,8 +224,10 @@ document.addEventListener('DOMContentLoaded', () => {
     MOTOR: `${API_BASE}/set_motor`,
     IK: `${API_BASE}/set_ik`,
     MOTION: `${API_BASE}/set_motion`, STOP: `${API_BASE}/stop_motion`,
-    HOME: `${API_BASE}/go_home`
+    HOME: `${API_BASE}/go_home`, STATE: `${API_BASE}/joint_state`
   };
+  // 실제 자세 → 슬라이더 (0.5 초마다). 마우스로 만진 슬라이더는 2.5 초 동안 건드리지 않음
+  const touched = {}; let ikTouched = 0; const HOLD_MS = 2500;
 
   // ==================== 공용 상태 ====================
   let editorMode = 'joint';          // 'joint' | 'ik'
@@ -278,9 +280,9 @@ document.addEventListener('DOMContentLoaded', () => {
   let originalLimits = JSON.parse(JSON.stringify(JOINT_LIMITS));
   let currentLimits = { ...JOINT_LIMITS };
 
-  function getMotorValue(i) {
-    const s = document.getElementById(`slider-${i}`);
-    return s ? parseFloat(s.value) : 0;
+  function getMotorValue(i) {          // 숫자 칸 (슬라이더는 x0.5 범위 밖 값을 잘라 버림)
+    const n = document.getElementById(`number-${i}`);
+    return n ? parseFloat(n.value) : 0;
   }
   function setMotorValue(i, v) {
     const s = document.getElementById(`slider-${i}`);
@@ -309,6 +311,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!m) return;
     const [, type, idxStr] = m;
     const idx = parseInt(idxStr);
+    touched[idx] = Date.now();
     const [min, max] = currentLimits[idx] || [-180, 180];
     let val = Math.max(min, Math.min(max, parseFloat(e.target.value) || 0));
     if (type === 'slider') document.getElementById(`number-${idx}`).value = val.toFixed(1);
@@ -327,21 +330,22 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // ==================== IK 모드 ====================
+  // 숫자 칸 값을 씀 (슬라이더는 범위 밖 값을 잘라 버려서 — 실제 자세가 범위 밖이어도 그대로 보냄)
   function getIKValues() {
-    return { left:  ['x','y','z'].map(a => parseFloat(document.getElementById(`ik-l-${a}`).value)),
-             right: ['x','y','z'].map(a => parseFloat(document.getElementById(`ik-r-${a}`).value)) };
+    return { left:  ['x','y','z'].map(a => parseFloat(document.getElementById(`ik-l-${a}-num`).value)),
+             right: ['x','y','z'].map(a => parseFloat(document.getElementById(`ik-r-${a}-num`).value)) };
   }
   function getRPYValues() {
-    return { left:  ['roll','pitch','yaw'].map(a => parseFloat(document.getElementById(`ik-l-${a}`).value)),
-             right: ['roll','pitch','yaw'].map(a => parseFloat(document.getElementById(`ik-r-${a}`).value)) };
+    return { left:  ['roll','pitch','yaw'].map(a => parseFloat(document.getElementById(`ik-l-${a}-num`).value)),
+             right: ['roll','pitch','yaw'].map(a => parseFloat(document.getElementById(`ik-r-${a}-num`).value)) };
   }
   function setIKValues(left, right) {
     ['x','y','z'].forEach((axis, i) => {
       document.getElementById(`ik-l-${axis}`).value = left[i];
-      document.getElementById(`ik-l-${axis}-num`).value = left[i].toFixed(2);
+      document.getElementById(`ik-l-${axis}-num`).value = left[i].toFixed(3);
       document.getElementById(`l-${axis}-val`).textContent = left[i].toFixed(2);
       document.getElementById(`ik-r-${axis}`).value = right[i];
-      document.getElementById(`ik-r-${axis}-num`).value = right[i].toFixed(2);
+      document.getElementById(`ik-r-${axis}-num`).value = right[i].toFixed(3);
       document.getElementById(`r-${axis}-val`).textContent = right[i].toFixed(2);
     });
   }
@@ -371,6 +375,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const number = document.getElementById(`ik-${side}-${axis}-num`);
         const disp = document.getElementById(`${side}-${axis}-val`);
         const handle = v => {
+          ikTouched = Date.now();
           const f = parseFloat(v);
           slider.value = v; number.value = f.toFixed(dp);
           disp.textContent = f.toFixed(dp);
@@ -521,11 +526,38 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('load-motion-btn').addEventListener('click', loadMotion);
   document.getElementById('safe-mode-checkbox').addEventListener('change', toggleSafeMode);
 
+  async function syncPose() {
+    try {
+      const s = await (await fetch(API.STATE)).json();
+      if (s.status !== 'success') return;
+      const now = Date.now();
+      for (const [g, v] of Object.entries(s.deg)) {
+        if (now - (touched[g] || 0) < HOLD_MS) continue;
+        const sl = document.getElementById(`slider-${g}`), nb = document.getElementById(`number-${g}`);
+        if (!sl || document.activeElement === nb) continue;
+        const lim = currentLimits[g];               // 실제 자세가 x0.5 범위 밖이면 범위를 거기까지 넓힘 (건드리는 순간 범위 안으로 끌려가지 않게)
+        if (lim && (v < lim[0] || v > lim[1])) {
+          currentLimits[g] = [Math.min(lim[0], v), Math.max(lim[1], v)];
+          sl.min = nb.min = currentLimits[g][0]; sl.max = nb.max = currentLimits[g][1];
+        }
+        sl.value = v; nb.value = Number(v).toFixed(1);
+      }
+      const h = s.hands;
+      if (h && now - ikTouched >= HOLD_MS && !isPlaying) {
+        setIKValues(h.left_xyz, h.right_xyz);
+        setRPYValues(h.left_rpy.map(v => Math.round(v)), h.right_rpy.map(v => Math.round(v)));
+      }
+      const sp = document.getElementById('vel-note');
+      if (sp) sp.textContent = `관절 최대 ${s.max_vel} rad/s`;
+    } catch (e) {}
+  }
+
   // ==================== 초기화 ====================
   initJointControls();
   initIKControls();
   toggleSafeMode();
   setMode('joint');
+  syncPose(); setInterval(syncPose, 500);
 });
 </script>
 <script>(function(){const f=document.querySelector('#view3d iframe');if(f)f.src=location.protocol+'//'+location.hostname+':__PORT_DASHBOARD__'+f.dataset.src+'&lang='+((window.G1I18N&&G1I18N.lang)||'ko');})();</script>

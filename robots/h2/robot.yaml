@@ -108,6 +108,7 @@ gains:                        # xr_teleoperate 817fb00 H2_ArmController (팔 = k
   kp_head: 300.0              # 공식: 머리 29/30 도 kp_high/kd_high (이전 30/1 은 SDK arm_sdk 예제 값)
   kd_head: 5.0
   arm_velocity_limit: 30.0    # 공식 H2 set_arm_velocity_limit 기본 30 rad/s (G1 은 20 에서 30 까지 점진)
+  editor_max_vel: 0.3         # 모션 에디터 (시뮬레이터 · 실기) 팔 관절 최대 속도 [rad/s] — 슬라이더 · IK · 타임라인 재생 (정책 · VR 과 같은 값)
   head_velocity_limit: 1.0    # 머리 목표 변화 최대 속도 [rad/s] (57°/s) — 송신 루프에서 제한
 
 ik:                           # xr_teleoperate 817fb00 H2_ArmIK 와 같은 축소 모델·비용

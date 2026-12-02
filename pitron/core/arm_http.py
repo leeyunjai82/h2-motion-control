@@ -45,6 +45,11 @@ def _get(path, timeout=2.0):
         return json.loads(r.read())
 
 
+
+def _slow_s(max_vel):
+    """max_vel 로 시간이 늘어날 수 있는 만큼 응답 대기 여유 [s] (관절 한 바퀴 2π 를 smoothstep 으로)."""
+    return 1.5 * 2 * 3.1416 / float(max_vel) if max_vel else 0.0
+
 class _CtrlShim:
     """arm.arm_ctrl 조회부 호환. 쓰기(직접 대입)는 지원하지 않는다."""
 
@@ -84,27 +89,30 @@ class ArmHttpClient:
 
     # ---- 동작 (완료까지 블로킹) ----
     def move_hands(self, left_xyz, right_xyz, left_rot=None, right_rot=None,
-                   duration=2.0, frequency=100):
+                   duration=2.0, frequency=100, max_vel=None):
         body = {"left_xyz": list(map(float, left_xyz)),
                 "right_xyz": list(map(float, right_xyz)),
                 "duration": float(duration), "frequency": int(frequency)}
+        if max_vel:
+            body["max_vel"] = float(max_vel)
         if left_rot is not None:
             body["left_quat"] = [float(left_rot.w), float(left_rot.x),
                                  float(left_rot.y), float(left_rot.z)]
         if right_rot is not None:
             body["right_quat"] = [float(right_rot.w), float(right_rot.x),
                                   float(right_rot.y), float(right_rot.z)]
-        _post("/hands", body, timeout=duration + 30.0)
+        _post("/hands", body, timeout=duration + 30.0 + _slow_s(max_vel))
 
     def move_waist_smooth(self, yaw=0.0, roll=0.0, pitch=0.0, duration=1.5):
         _post("/waist", {"yaw": float(yaw), "roll": float(roll),
                          "pitch": float(pitch), "duration": float(duration)},
               timeout=duration + 15.0)
 
-    def move_joints_smooth(self, deg14, duration=2.0):
-        _post("/joints", {"deg": [float(v) for v in deg14],
-                          "duration": float(duration)},
-              timeout=duration + 15.0)
+    def move_joints_smooth(self, deg14, duration=2.0, max_vel=None):
+        body = {"deg": [float(v) for v in deg14], "duration": float(duration)}
+        if max_vel:
+            body["max_vel"] = float(max_vel)
+        _post("/joints", body, timeout=duration + 15.0 + _slow_s(max_vel))
 
     def stop_motion(self):
         _post("/stop_motion", timeout=3.0)

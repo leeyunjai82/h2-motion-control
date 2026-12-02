@@ -48,6 +48,16 @@ JOINT_NAMES = [info[2] for info in (sorted(JOINT_INFO, key=lambda x: x[0]) if is
 
 # ==================== Arm & Waist Controller ====================
 
+
+def _step_toward(q, want, max_vel, dt):
+    """q → want 로 한 틱. max_vel [rad/s] 이 있으면 관절마다 max_vel × dt 까지만 (방향은 유지)."""
+    want = np.asarray(want, dtype=float)
+    if not max_vel:
+        return want
+    d = want - q
+    m = float(np.max(np.abs(d))) / (float(max_vel) * dt)
+    return want if m <= 1.0 else q + d / m
+
 class ArmControllerWrapper:
     """양팔 및 허리 통합 제어"""
 
@@ -152,7 +162,8 @@ class ArmControllerWrapper:
     def move_to(self, pos, left_rot=None, right_rot=None, duration=3.0, frequency=100):
         self.move_hands(pos, [pos[0], -pos[1], pos[2]], left_rot, right_rot, duration, frequency)
 
-    def move_hands(self, left_pos, right_pos, left_rot=None, right_rot=None, duration=3.0, frequency=100):
+    def move_hands(self, left_pos, right_pos, left_rot=None, right_rot=None, duration=3.0, frequency=100, max_vel=None):
+        """max_vel [rad/s] 가 있으면 틱마다 관절 변화량을 max_vel × dt 로 자르고, 끝난 뒤 남은 만큼 같은 속도로 마저 감."""
         if not self.arm_ctrl: raise RuntimeError("Motor control is disabled")
         if not self._started: self.start()
         gen = self._begin("arm")
@@ -172,6 +183,9 @@ class ArmControllerWrapper:
         target_L_p, target_R_p = np.array(left_pos), np.array(right_pos)
         steps = int(duration * frequency)
         dt = 1.0 / frequency
+        with self.arm_ctrl.ctrl_lock:
+            q_sent = self.arm_ctrl.q_target.copy()
+        sol_q = q_sent
 
         for i in range(steps + 1):
             if self._cancelled("arm", gen): return
@@ -186,8 +200,17 @@ class ArmControllerWrapper:
             sol_q, sol_tau = self.arm_ik.solve_ik(pin.SE3(interp_L_r, interp_L_p).homogeneous,
                                                 pin.SE3(interp_R_r, interp_R_p).homogeneous,
                                                 self.arm_ctrl.get_current_dual_arm_q(), self.arm_ctrl.get_current_dual_arm_dq())
-            self.arm_ctrl.ctrl_dual_arm(sol_q, sol_tau)
+            q_sent = _step_toward(q_sent, sol_q, max_vel, dt)
+            self.arm_ctrl.ctrl_dual_arm(q_sent, sol_tau)
             time.sleep(max(0, dt - (time.time() - start_time)))
+        if max_vel:                                   # 속도 제한으로 덜 간 만큼 마저 (같은 속도)
+            t_end = time.time() + float(np.max(np.abs(sol_q - q_sent))) / max_vel + 1.0
+            while np.max(np.abs(sol_q - q_sent)) > 1e-4 and time.time() < t_end:
+                if self._cancelled("arm", gen): return
+                start_time = time.time()
+                q_sent = _step_toward(q_sent, sol_q, max_vel, dt)
+                self.arm_ctrl.ctrl_dual_arm(q_sent, np.zeros(14))
+                time.sleep(max(0, dt - (time.time() - start_time)))
 
     def move_to_height(self, x, y, height, duration=3.0):
         self.move_to([x, y, self.get_z_from_height(height)], duration=duration)
@@ -238,8 +261,9 @@ class ArmControllerWrapper:
             else: self.arm_ctrl.ctrl_dual_arm(target_q, np.zeros(14))
             time.sleep(max(0, dt - (time.time() - start_time)))
 
-    def move_joints_smooth(self, target_degrees, duration=1.0, frequency=100):
-        """[중요] 원본의 모든 팔 관절(14개) 동시 제어 기능 복구"""
+    def move_joints_smooth(self, target_degrees, duration=1.0, frequency=100, max_vel=None):
+        """[중요] 원본의 모든 팔 관절(14개) 동시 제어 기능 복구.
+        max_vel [rad/s] 가 있으면 가장 많이 움직이는 관절의 최고 속도가 max_vel 이하가 되게 시간을 늘림 (smoothstep 최고 = 평균 × 1.5)"""
         if not self.arm_ctrl: raise RuntimeError("Motor control is disabled")
         if not self._started: self.start()
         if len(target_degrees) != 14: raise ValueError("target_degrees must have 14 elements")
@@ -250,7 +274,9 @@ class ArmControllerWrapper:
             start_rad = self.arm_ctrl.q_target.copy()
 
         target_rad = np.radians(target_degrees)
-        steps, dt = int(duration * frequency), 1.0 / frequency
+        if max_vel:
+            duration = max(float(duration), 1.5 * float(np.max(np.abs(target_rad - start_rad))) / float(max_vel))
+        steps, dt = max(1, int(duration * frequency)), 1.0 / frequency
 
         for i in range(steps + 1):
             if self._cancelled("arm", gen): return
