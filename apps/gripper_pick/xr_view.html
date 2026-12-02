@@ -160,8 +160,8 @@ async function poll() {
       if (o.dex && p.links[`${s}_wrist_yaw_link`]) {
         o.dex.wg.matrix.fromArray(p.links[`${s}_wrist_yaw_link`]);
         info.dex1.fingers.forEach((f, i) => {
-          const d = f.upper * h.open;
-          o.dex.fingers[i].position.set(f.xyz[0] + f.axis[0] * d, f.xyz[1] + f.axis[1] * d, f.xyz[2] + f.axis[2] * d);
+          const d = f.upper * h.open;            // Dex1 URDF 관절 0 = 닫힘, axis = 가운데 쪽 → 벌림 = axis 반대로
+          o.dex.fingers[i].position.set(f.xyz[0] - f.axis[0] * d, f.xyz[1] - f.axis[1] * d, f.xyz[2] - f.axis[2] * d);
         });
       }
       o.tgt.visible = !!h.target;

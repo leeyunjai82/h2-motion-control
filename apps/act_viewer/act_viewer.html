@@ -547,8 +547,9 @@ function setJoint(name,q){const J=JOINT[name];if(!J)return;
   if(J.type==='prismatic'){J.g.position.copy(J.pos0).addScaledVector(J.axis,q);return;}
   J.g.quaternion.copy(J.base).multiply(new THREE.Quaternion().setFromAxisAngle(J.axis,q));}
 function setFinger(side,q){                              // 그리퍼 q → 집게 간격 (q × mm_per_rad) → 손가락마다 반씩
+  // Dex1 URDF: 관절 0 = 손가락 끝이 가운데서 맞닿음 (닫힘), axis 는 가운데 쪽 → 벌림 = axis 반대로 (메시 실측)
   if(!GRIP)return;const half=Math.max(0,q*GRIP.mm_per_rad)/2000;
-  for(const f of FINGERS[side]){const dd=Math.min(f.upper,half);f.m.position.set(f.xyz[0]+f.axis[0]*dd,f.xyz[1]+f.axis[1]*dd,f.xyz[2]+f.axis[2]*dd);}
+  for(const f of FINGERS[side]){const dd=Math.min(f.upper,half);f.m.position.set(f.xyz[0]-f.axis[0]*dd,f.xyz[1]-f.axis[1]*dd,f.xyz[2]-f.axis[2]*dd);}
 }
 function poseRobot(st){
   const names=curDs?curDs.state_names||[]:[];
