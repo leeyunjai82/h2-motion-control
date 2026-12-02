@@ -210,6 +210,7 @@ input[type=file].in{width:100%}
         <div class="row" style="margin-top:12px">
           <span class="mini" style="margin:0">시작 자세</span><span id="rdy" class="grow">—</span>
           <button class="btn sm" id="rdybtn">준비 자세로</button>
+          <button class="btn sm" id="defbtn" title="robot.yaml default_arm_deg — FSM 703 이 잡는 자세 (팔 내림). 끝낼 때 · Damp 전에">기본 자세로</button>
         </div>
       </div>
     </div>
@@ -245,7 +246,8 @@ input[type=file].in{width:100%}
       <div class="card-h">추론 준비 <span class="tag" id="iprep-tag">-</span></div>
       <div class="card-b">
         <div class="row"><span class="mini" style="margin:0;min-width:64px">시작 자세</span><span id="prdy" class="grow">—</span>
-          <button class="btn sm" id="prdybtn">준비 자세로</button></div>
+          <button class="btn sm" id="prdybtn">준비 자세로</button>
+          <button class="btn sm" id="pdefbtn" title="robot.yaml default_arm_deg — FSM 703 이 잡는 자세 (팔 내림). 끝낼 때 · Damp 전에">기본 자세로</button></div>
         <div class="row" style="margin-top:8px"><span class="mini" style="margin:0;min-width:64px">테이블</span><span id="ptbl" class="grow">—</span>
           <button class="btn sm" id="ptblbtn">테이블 재기</button><button class="btn sm" id="ptblclr">지우기</button></div>
         <div class="hint" id="ptblhint">[테이블 재기] → 머리 카메라 화면에서 테이블 빈 곳을 2–3 군데 클릭 (가상: 회색 격자 = 높이 0.14 m 평면)</div>
@@ -351,6 +353,24 @@ async function toReady() {
   } catch (e) { alert(e.message); } finally { busy = false; }
 }
 $("rdybtn").onclick = toReady;
+// 기본 자세 (팔 내림 — robot.yaml default_arm_deg, FSM 703 이 잡는 자세): 끝낼 때 · Damp 전에. 경유 자세 · 테이블 검사는 서버 계획 그대로
+async function toDefault() {
+  if (busy || !st || st.busy || st.xr.active || (st.policy && st.policy.running)) return;
+  if (!confirm("양팔을 기본 자세 (팔 내림) 로 옮깁니다 (오른팔 → 왼팔). 주변을 확인했나요?")) return;
+  busy = true;
+  try {
+    for (const s of ["right", "left"]) {
+      await post("/api/pose", { side: s, which: "default", confirm: true });
+      for (let i = 0; i < 200; i++) {
+        await new Promise(res => setTimeout(res, 300));
+        const j = await (await fetch("/api/state")).json();
+        if (!j.busy) { if (j.phase === "stopped") throw new Error("자세 이동 중 멈춤 — " + j.stage); break; }
+      }
+    }
+  } catch (e) { alert(e.message); } finally { busy = false; }
+}
+$("defbtn").onclick = toDefault;
+$("pdefbtn").onclick = toDefault;
 $("prdybtn").onclick = toReady;
 // 테이블 재기 (추론 보기): 머리 카메라 화면 클릭 → 그 자리 깊이로 테이블 평면 (잡기 웹 [테이블 점 추가] 와 같은 /api/table)
 let tblPick = false;
@@ -461,10 +481,11 @@ function render() {
     $("rdy").innerHTML = allAt ? '<span class="ok">✓ 양팔 준비 자세</span>'
       : ["right", "left"].map(s => rd[s].at ? `${ko[s]} <span class="ok">✓</span>` : `${ko[s]} <span class="warn">${rd[s].dist_cm} cm</span>`).join(" · ");
     $("rdybtn").disabled = allAt || x.active || st.busy || r.active;
+    $("defbtn").disabled = $("pdefbtn").disabled = x.active || st.busy || r.active || !!(st.policy && st.policy.running);
     $("prdy").innerHTML = $("rdy").innerHTML;
     $("prdybtn").disabled = allAt || x.active || st.busy || !!(st.policy && st.policy.running);
     if (!x.active && !r.pending && !allAt) $("start").disabled = true;
-  } else { $("rdy").innerHTML = $("prdy").innerHTML = '<span class="sub">팔 상태 없음</span>'; $("rdybtn").disabled = $("prdybtn").disabled = true; }
+  } else { $("rdy").innerHTML = $("prdy").innerHTML = '<span class="sub">팔 상태 없음</span>'; $("rdybtn").disabled = $("prdybtn").disabled = $("defbtn").disabled = $("pdefbtn").disabled = true; }
   $("ptbl").innerHTML = st.table_z == null ? '<span class="warn">안 잼</span>' : `<span class="ok">z ${st.table_z.toFixed(3)} m</span>`;
   $("ptblbtn").disabled = !!(st.policy && st.policy.running) || x.active;
   const prepOk = rd && rd.right.at && rd.left.at && st.table_z != null;

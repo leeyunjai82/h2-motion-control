@@ -728,7 +728,7 @@ def find_conflicts():
         if port in WATCH_PORTS:
             for pid in pids:
                 add(pid, f"{WATCH_PORTS[port]} :{port}",
-                    "팔이 기본 자세로 돌아간 뒤 제어권을 반납함 (팔이 움직임)" if WATCH_PORTS[port] == "arm_server" else None)
+                    "팔 제어권 반납 — 런처가 띄운 실기 기능은 먼저 팔을 기본 자세로 내림 (팔이 움직임)" if WATCH_PORTS[port] == "arm_server" else None)
     for pid in _pgrep(TRAIN_PAT):
         add(pid, "학습 (lerobot-train)", "학습이 중단됨 — 마지막 체크포인트 (저장 주기마다) 로 모델을 만들거나 이어 학습 가능")
     for pid in _pgrep("dex1_1_gripper_server"):
@@ -843,8 +843,70 @@ def start_mode(mid, replace=False, env=None):
     threading.Thread(target=_replace_and_launch, args=(m, cs, dict(env or {})), daemon=True).start()
 
 
+def _http(port_name, path, body=None, timeout=3.0):
+    import urllib.request
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(f"http://127.0.0.1:{ports.PORTS[port_name]}{path}", data=data,
+                                 headers={"Content-Type": "application/json"} if data else {}, method="POST" if data is not None else "GET")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read() or b"{}")
+
+
+def park_arms(log):
+    """실기에서 제어권을 넘기기 전에 팔을 기본 자세 (robot.yaml default_arm_deg) 로.
+    arm_server 는 꺼질 때 지금 자세 그대로 반납함 → 팔을 든 채 (준비 자세) 정지 · Damp 하면 팔이 힘 빠지며 내려옴.
+    잡기 · 수집 · 추론 = 잡기 웹 [기본 자세로] (경유 자세 · 테이블 검사 포함, 오른팔 → 왼팔) · 모션 에디터 실기 = arm_server /park.
+    → (됨, 이유). 할 것이 없으면 (True, '')"""
+    m = CUR_MODE["m"]
+    if not (job.running() and m):                          # 가상 (가짜 로봇) 도 같은 순서 — 실기 전에 가상으로 확인할 수 있게
+        return True, ""
+    try:
+        if m.get("gripper"):
+            st = _http("pick_web", "/api/state")
+            if (st.get("policy") or {}).get("running"):
+                _http("pick_web", "/api/policy/stop", {})
+            if (st.get("xr") or {}).get("active"):
+                _http("pick_web", "/api/xr/stop", {"go_home": False})
+            for _ in range(100):                                    # 멈출 때까지 (최대 30 초)
+                st = _http("pick_web", "/api/state")
+                if not st.get("busy") and not (st.get("policy") or {}).get("running") and not (st.get("xr") or {}).get("active"):
+                    break
+                time.sleep(0.3)
+            else:
+                return False, "정책 · VR 조작이 멈추지 않음"
+            for side in ("right", "left"):
+                log(f"팔 기본 자세로 ({'오른팔' if side == 'right' else '왼팔'}) …")
+                try:
+                    _http("pick_web", "/api/pose", {"side": side, "which": "default", "confirm": True}, timeout=10)
+                except Exception as e:  # noqa: BLE001
+                    body = getattr(e, "read", lambda: b"")()
+                    why = (json.loads(body or b"{}").get("detail") if body else "") or str(e)
+                    return False, f"{side}: {why}"
+                for _ in range(200):                                # 그 팔이 끝날 때까지 (최대 60 초)
+                    time.sleep(0.3)
+                    st = _http("pick_web", "/api/state")
+                    if not st.get("busy"):
+                        if st.get("phase") == "stopped":
+                            return False, f"{side}: 자세 이동 중 멈춤 — {st.get('stage')}"
+                        break
+                else:
+                    return False, f"{side}: 60 초 안에 안 끝남"
+            return True, ""
+        if m["id"] in ("editor_real", "editor_virtual"):
+            log("팔 기본 자세로 (arm_server park) …")
+            _http("arm_server", "/park", {"duration": 3.0}, timeout=20)
+            return True, ""
+    except Exception as e:  # noqa: BLE001 — 잡기 웹 · arm_server 가 응답 없음
+        return False, f"응답 없음 ({e})"
+    return True, ""
+
+
+PARKED = {"done": False}      # 종료 순서에서 이미 팔을 내렸으면 정지에서 다시 안 함
+
+
 def stop_job(in_prep=False):
-    """bash 에만 SIGTERM → 각 start 스크립트의 trap cleanup (Ctrl+C 와 같은 종료 순서). → 정상 종료 여부"""
+    """bash 에만 SIGTERM → 각 start 스크립트의 trap cleanup (Ctrl+C 와 같은 종료 순서). → 정상 종료 여부
+    실기면 먼저 팔을 기본 자세로 (park_arms) — 못 가면 알리고 지금 자세로 반납."""
     if PREP["on"] and not in_prep:
         PREP["cancel"] = True
         for _ in range(200):
@@ -855,6 +917,11 @@ def stop_job(in_prep=False):
     if p is None or p.poll() is not None:
         dex1_stop()
         return True
+    if not PARKED["done"]:
+        ok, why = park_arms(_say)
+        if not ok:
+            _say(f"⚠️ 팔을 기본 자세로 못 내림 ({why}) — 지금 자세로 제어권 반납")
+    PARKED["done"] = False
     p.send_signal(signal.SIGTERM)
     try:
         p.wait(ROBOT_STOP_WAIT)
@@ -887,7 +954,13 @@ def _shutdown():
         fsm.log(f"[종료] {msg}")
     try:
         if busy():
-            say("실행 중인 것 정지 중 (팔 기본 자세 · 제어권 반납) …")
+            say("팔을 기본 자세로 내리는 중 …")
+            ok, why = park_arms(lambda t: say(t))
+            if not ok:                                        # 든 팔로 Damp 하면 팔이 힘 빠지며 내려옴 → 멈추고 사람이 정함
+                say(f"팔을 기본 자세로 못 내림 ({why}) — 멈춤. 수집 · 추론 화면 [기본 자세로] 후 다시 [종료] (또는 팔을 받치고 Damp 를 직접)", False)
+                return
+            PARKED["done"] = True
+            say("실행 중인 것 정지 중 (제어권 반납) …")
             if not stop_job():
                 say("정지가 늦어 강제로 끔 — 팔 반납이 생략됐을 수 있어 자동 Damp 안 함. 로봇을 확인하고 Damp 를 직접 누르세요", False)
                 return
@@ -1733,11 +1806,11 @@ async function appStart(id,q){const all=Object.values(ITEMS).flatMap(i=>i.modes|
 function collectStart(id){const n=($('col-name').value||'').trim();
   if(n&&!/^[A-Za-z0-9_\-]{1,40}$/.test(n)){alert('데이터셋 이름은 영문 · 숫자 · _ - 만 (1–40 자)');return;}
   appStart(id,n?'rec_name='+encodeURIComponent(n):'');}
-async function appStop(){if(!await warn('정지','실행 중인 것을 정지합니다','팔은 기본 자세로 돌아간 뒤 제어권을 반납합니다 (실기).','정지'))return;
+async function appStop(){if(!await warn('정지','실행 중인 것을 정지합니다','실기면 정책 · VR 조작을 멈추고 팔을 기본 자세로 내린 뒤 제어권을 반납합니다 (팔이 움직임).\n못 내리면 지금 자세로 반납 — 실행 로그에 표시.','정지'))return;
   try{await post('/app/stop');}catch(e){alert(e.message);}poll();}
 async function shutdownAll(){
   if(!await warn('종료','실행 중인 것을 정지한 뒤 '+FSM.lock+' → '+FSM.damp+' (Damp)',
-    '· 로봇이 거치대에 걸려 있습니까? Damp 하면 힘이 빠집니다\n· 각 단계는 카운트다운 — 취소하면 그 자리에서 멈춤\n· 로봇이 연결 안 됐으면 FSM 명령은 보내지 않음','종료'))return;
+    '· 로봇이 거치대에 걸려 있습니까? Damp 하면 힘이 빠집니다\n· 실기 기능이 떠 있으면 먼저 팔을 기본 자세로 내림 (못 내리면 멈춤)\n· 각 단계는 카운트다운 — 취소하면 그 자리에서 멈춤\n· 로봇이 연결 안 됐으면 FSM 명령은 보내지 않음','종료'))return;
   try{await post('/shutdown');}catch(e){alert(e.message);}poll();}
 async function fsm(t){const standing=FSM.standing.includes(ST&&ST.fsm.cur);
   if(t===FSM.damp&&!await warn(`${FSM.names[t]} (FSM ${t})`,standing?'지금 서 있습니다 — 힘이 빠져 넘어집니다!':'모터 힘이 빠집니다',
