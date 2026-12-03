@@ -84,6 +84,8 @@ class Mjpeg:
         return self.img if self.img is not None and time.time() - self.t < age else None
 
 
+STALE_S = 0.5      # Quest 값 (머리 · 양손 자세) 이 이 시간 동안 한 비트도 안 바뀌면 입력 끊김 → 팔은 그 자리 (연결 끊김 · 컨트롤러 꺼짐)
+
 def compose(head, wl, wr, banner):
     """머리 카메라 640×480 + 아래 왼쪽 · 오른쪽에 손목 카메라 (220×165). 없으면 안내 글자."""
     if head is None:
@@ -206,6 +208,12 @@ def main():
     dt = 1.0 / a.hz
     n_ok, t_print, t_poll = 0, time.monotonic(), 0.0
     live = {"input": False}
+    fresh = {"sig": None, "t": 0.0}            # Quest 값이 마지막으로 바뀐 때 — 연결이 끊겨도 televuer 는 마지막 값 (그립 눌림 포함) 을 그대로 둠
+
+    def pose_ok(M):
+        """televuer 가 추적을 잃으면 행렬이 0 (det 0) → tv_wrapper 가 고정 기본 자세 (CONST_*_POSE) 로 바꿔 내보냄 — 그 손은 안 씀."""
+        det = float(np.linalg.det(np.asarray(M, dtype=float)))
+        return bool(np.isfinite(det)) and abs(det) > 1e-6
 
     def hello_loop():                          # 잡기 웹 [VR 연결] 상태 표시용 (1 초마다)
         while real:
@@ -236,26 +244,33 @@ def main():
             except Exception:  # noqa: BLE001
                 pass
         d = tv.get_tele_data()
-        live["input"] = bool(d.motion_data_ready)
-        if real and sess["active"] and not d.motion_data_ready:
+        raw = {"head": tv.tvuer.head_pose, "left": tv.tvuer.left_arm_pose, "right": tv.tvuer.right_arm_pose}
+        sig = np.concatenate([np.asarray(m, dtype=float).ravel() for m in raw.values()])
+        t_now = time.monotonic()
+        if fresh["sig"] is None or not np.array_equal(sig, fresh["sig"]):
+            fresh.update(sig=sig, t=t_now)
+        stale = t_now - fresh["t"] > STALE_S          # 사람 손 · 머리 추적값은 매 프레임 조금씩 바뀜 → 그대로면 입력이 끊긴 것
+        ready = bool(d.motion_data_ready) and not stale and pose_ok(raw["head"])
+        live["input"] = ready
+        if real and sess["active"] and not ready:
             # Quest 입력이 아직 없음 (VR 안 들어감 · 화면 꺼짐) — 그 자리 유지 명령만 보내 세션을 살려 둠 (팔은 안 움직임)
             try:
                 post(real + "/api/xr/cmd", {"names": names, "q": q_last.tolist(), "grip": {}, "press": {}, "no_input": True,
                                             "epoch": sess["epoch"]}, timeout=1.0)
-                sess["msg"] = "ROBOT ON - no Quest input (enter VR)"
+                sess["msg"] = "ROBOT ON - Quest input lost (hold)" if stale else "ROBOT ON - no Quest input (enter VR)"
             except urllib.error.HTTPError as e:
                 sess.update(active=False, msg="ROBOT OFF - press VR START on pick web")
                 print(f"[xr] 실제 팔 세션 끝 ({e.code})", flush=True)
             except Exception:  # noqa: BLE001
                 pass
-        sendable = d.motion_data_ready and (not real or sess["active"])
+        sendable = ready and (not real or sess["active"])
         if sendable:
             # 데드맨: 그립(중지) 누른 손만 그 손 자세를 목표로, 뗀 손은 지금 손목 자세 그대로
             pin.framesForwardKinematics(m, arm_ik.reduced_robot.data, q_last)
             now = {"left": arm_ik.reduced_robot.data.oMf[arm_ik.L_hand_id].homogeneous.copy(),
                    "right": arm_ik.reduced_robot.data.oMf[arm_ik.R_hand_id].homogeneous.copy()}
-            press = {"left": a.no_deadman or float(d.left_ctrl_squeezeValue) > 0.5,
-                     "right": a.no_deadman or float(d.right_ctrl_squeezeValue) > 0.5}
+            press = {"left": (a.no_deadman or float(d.left_ctrl_squeezeValue) > 0.5) and pose_ok(raw["left"]),
+                     "right": (a.no_deadman or float(d.right_ctrl_squeezeValue) > 0.5) and pose_ok(raw["right"])}   # 추적 잃은 손은 그립을 눌러도 안 움직임
             # xr_teleoperate 그대로 (절대 위치 · 컨트롤러 방향) + 위치 고정 오프셋 (gripper.yaml xr_view.hand_offset_m, 세션 내내 같음)
             #   2026-11-10: 상대 위치 · 방향 고정 등을 시험했으나 처음 방식이 가장 자연스러움 (사용자) — 처음 방식의 문제였던
             #   '로봇 손이 사람 손보다 앞' 만 오프셋으로 당김 (사람이 편한 자리에 손을 들면 로봇은 준비 자세 근처)
@@ -303,7 +318,7 @@ def main():
                 except Exception:  # noqa: BLE001
                     pass
         if time.monotonic() - t_print > 2.0:
-            st = "Quest 입력 기다림" if not d.motion_data_ready else (
+            st = ("Quest 입력 끊김 (값이 안 바뀜 — 팔은 그 자리)" if stale and d.motion_data_ready else "Quest 입력 기다림") if not ready else (
                 "입력 받는 중" if not real else ("실제 팔 세션 중" if sess["active"] else "잡기 웹 [VR 시작] 기다림"))
             print(f"[xr] {st} · 보낸 수 {n_ok}", flush=True)
             t_print = time.monotonic()

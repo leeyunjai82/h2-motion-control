@@ -152,6 +152,7 @@ POLL_SEC = 1.0
 DELAY_SEC = 5.0                   # 버튼 → 전송 지연
 API_GET_FSM_ID = 7001             # ROBOT_API_ID_LOCO_GET_FSM_ID (h2_loco_api.py)
 ROBOT_BUSY = "Robot 서버 실행 중 — 먼저 [Robot 정지]"
+DAMP_BUSY = "실기 기능이 아직 실행 중 (팔 서버가 마지막 목표를 쥐고 있어 서는 순간 팔이 그 자세로 감) — 위쪽 [정지] 먼저"
 
 
 def allowed(target, cur, robot_running):
@@ -165,7 +166,8 @@ def allowed(target, cur, robot_running):
         return True, ""
     if target == FSM_LOCK:
         if cur == FSM_DAMP:
-            return True, ""
+            # 실기 기능이 떠 있으면 팔 서버가 마지막 목표를 쥐고 있음 → 4 로 서는 순간 팔이 그 자세로 감 (2026-12-03 실기)
+            return (False, DAMP_BUSY) if robot_running else (True, "")
         if cur == FSM_RUN:
             return (False, ROBOT_BUSY) if robot_running else (True, "")
         return False, f"{FSM_LOCK} 는 FSM {FSM_DAMP}({FSM_NAME[FSM_DAMP]}) 또는 {FSM_RUN} 에서만 (현재 {cur})"
@@ -324,6 +326,10 @@ class FsmCtl:
                 return
             self.last_sent = target
             self.result = (True, f"FSM {target} {FSM_NAME.get(target, '')} 전송 완료")
+            if target == FSM_DAMP and robot_running_fn():
+                # Damp 뒤에도 팔 서버가 목표를 쥐고 있으면 다음에 설 때 팔이 그 자세로 감 → 실기 기능을 팔 안 움직이고 정지 (제어권 반납)
+                self.log("Damp — 실행 중인 실기 기능 정지 (팔은 움직이지 않음, 팔 서버 제어권 반납)")
+                threading.Thread(target=stop_job, kwargs={"park": False}, daemon=True).start()
         except Exception as e:
             self.log(f"FSM {target} 오류: {e}")
             self.result = (False, f"FSM {target} 오류: {e}")
@@ -908,9 +914,9 @@ def park_arms(log):
 PARKED = {"done": False}      # 종료 순서에서 이미 팔을 내렸으면 정지에서 다시 안 함
 
 
-def stop_job(in_prep=False):
+def stop_job(in_prep=False, park=True):
     """bash 에만 SIGTERM → 각 start 스크립트의 trap cleanup (Ctrl+C 와 같은 종료 순서). → 정상 종료 여부
-    실기면 먼저 팔을 기본 자세로 (park_arms) — 못 가면 알리고 지금 자세로 반납."""
+    실기면 먼저 팔을 기본 자세로 (park_arms) — 못 가면 알리고 지금 자세로 반납. park=False (Damp 뒤) = 팔을 움직이지 않고 반납."""
     if PREP["on"] and not in_prep:
         PREP["cancel"] = True
         for _ in range(200):
@@ -921,7 +927,7 @@ def stop_job(in_prep=False):
     if p is None or p.poll() is not None:
         dex1_stop()
         return True
-    if not PARKED["done"]:
+    if park and not PARKED["done"]:
         ok, why = park_arms(_say)
         if not ok:
             _say(f"⚠️ 팔을 기본 자세로 못 내림 ({why}) — 지금 자세로 제어권 반납")
