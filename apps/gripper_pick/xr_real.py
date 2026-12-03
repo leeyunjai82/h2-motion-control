@@ -19,6 +19,7 @@ xr_real.py — VR 조작 (xr_teleoperate H2 IK) → 실제 팔 · 그리퍼.  �
      → 에피소드 = 넣고 · 돌아오기 (연속 동작용). 복귀 중 [정지] 는 그 자리 멈춤, 녹화는 거기서 끝
 """
 import math
+import re
 import threading
 import time
 import urllib.error
@@ -97,7 +98,7 @@ class XRTeleop:
         """그 손이 이 자세로 가도 되는지 → 이유 목록 (비면 OK)."""
         mdl, why = self.mdl, []
         g = mdl.body_gap(qm, side)
-        if g is not None and g < float(P["body_clear_m"]):
+        if g is not None and g < float(self.cfg["body_clear_m"]):
             why.append(f"몸통 {g * 100:.0f} cm")
         T = mdl.tcp(qm, side)
         env = pc.ENVELOPE @ T.rotation.T + T.translation
@@ -169,6 +170,7 @@ class XRTeleop:
             self.q0_named = {self.mdl.qname[i]: float(qm[i]) for s in pc.SIDES for i in self.mdl.idx[s]}
             self.grip_last = {s: None for s in pc.SIDES}
             self.used = set()              # 실제로 움직인 손 — 녹화 meta side (학습 손 고르기에 씀)
+            self.stop_cnt, self.stop_last = {}, {"left": "", "right": ""}   # 손이 멈춘 이유별 횟수 (세션 끝에 요약 — 기준 조정용)
             self.hands = {s: {"state": "대기 (그립을 누르면 따라감)", "reason": "", "level": "idle"} for s in pc.SIDES}
             self.n, self.t_last = 0, time.time()
             self.epoch += 1
@@ -191,6 +193,16 @@ class XRTeleop:
         r.say(f"VR 조작 시작 — 관절 {self.max_vel:.2f} rad/s, 그립을 누른 손만 움직임" + (" · ⚠ 테이블 검사 끔" if self.no_table else ""))
         return {"ok": True, "epoch": self.epoch, "q": self.q0_named}
 
+    def _note_stop(self, side, why, events, text):
+        """손이 멈춘 이유 기록 (잠금 안에서 부름) — 같은 이유가 이어지면 한 번만 셈."""
+        keys = [re.sub(r"\s*[-+]?\d+(\.\d+)?\s*(cm|mm|°)?", "", w).strip() or w for w in why]
+        k = " · ".join(keys)
+        if self.stop_last.get(side) != k:
+            self.stop_last[side] = k
+            for kk in keys:
+                self.stop_cnt[kk] = self.stop_cnt.get(kk, 0) + 1
+            events.append(f"{'왼' if side == 'left' else '오른'}손 멈춤 — {text}")
+
     def stop(self, why="VR 끝", go_home=False):
         """세션 끝. go_home = 사람이 [■ 끝] 을 눌렀을 때만 True → 쓴 손을 준비 자세로 (녹화는 복귀 끝까지)."""
         r = self.r
@@ -207,6 +219,9 @@ class XRTeleop:
         except Exception:  # noqa: BLE001 — arm_server 가 2 초 뒤 세션을 닫음, 팔은 마지막 목표에서 멈춤
             pass
         used, n_cmd = set(getattr(self, "used", set())), self.n
+        cnt = getattr(self, "stop_cnt", {})
+        if cnt:
+            r.say("VR 손 멈춤 요약 — " + " · ".join(f"{k} {v} 번" for k, v in sorted(cnt.items(), key=lambda x: -x[1])))
         with r.lk:
             r.phase, r.stage = "idle", f"VR 끝 ({why})"
         if go_home and used and not r.stop_evt.is_set():
@@ -274,6 +289,7 @@ class XRTeleop:
     # ---------- 한 명령 ----------
     def cmd(self, names, q, grip, press, no_input=False, epoch=None):
         r, mdl = self.r, self.mdl
+        events = []                                    # 새로 멈춘 손 (이유가 바뀐 때만) — 잠금 밖에서 로그
         with self.lk:
             if not self.active:
                 raise HTTPException(409, f"VR 세션 없음 ({self.msg})")
@@ -298,17 +314,22 @@ class XRTeleop:
                 jump = float(np.max(np.abs(qm_in[ix] - qm_now[ix])))
                 if jump > JUMP_RAD:
                     self.hands[side] = {"state": "멈춤", "reason": f"목표가 한 번에 {math.degrees(jump):.0f}° 바뀜 (IK 튐)", "level": "stop"}
+                    self._note_stop(side, ["IK 튐"], events, self.hands[side]["reason"])
                     continue
                 trial = cand.copy()
                 trial[ix] = np.clip(qm_in[ix], mdl.lo[ix], mdl.hi[ix])
                 why = self.check(trial, side)
                 if why:
                     self.hands[side] = {"state": "멈춤", "reason": " · ".join(why), "level": "stop"}
+                    self._note_stop(side, why, events, self.hands[side]["reason"])
                     continue
                 cand = trial
+                self.stop_last[side] = ""
                 self.used.add(side)
                 self.hands[side] = {"state": "따라감", "reason": "", "level": "ok"}
             tok = self.tok
+        for e in events:
+            print(f"[pick] VR {e}", flush=True)
         try:
             res = pc.call("/stream/cmd", {"token": tok, "deg": np.degrees(mdl.to_ctrl(cand)).tolist()}, timeout=1.0)
         except urllib.error.HTTPError as e:
