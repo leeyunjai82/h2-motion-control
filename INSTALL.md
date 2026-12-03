@@ -112,10 +112,13 @@ conda activate tv
 
 ```bash
 mkdir -p $HOME/project && cd $HOME/project
-git clone https://github.com/leeyunjai82/h2-motion-control.git      # tv 활성화 상태 → 가상환경의 git
+git clone -b claude/friendly-pasteur-ehfpqq https://github.com/leeyunjai82/h2-motion-control.git   # tv 활성화 상태 → 가상환경의 git
 cd h2-motion-control
 source activate_tv.sh          # 처음 한 번: H2 용 unitree_sdk2py(robot.yaml sdk.commit 814556d)를 third_party/ 에 받음
 ```
+
+- **브랜치 `claude/friendly-pasteur-ehfpqq`** 를 받습니다 — 홈 화면 (모방학습 런처) · 사용 가이드 기능이 이 브랜치에 있습니다 (기본 브랜치 `main` 은 예전 코드).
+  이미 `main` 으로 받았다면: `cd ~/project/h2-motion-control && git fetch origin claude/friendly-pasteur-ehfpqq && git checkout claude/friendly-pasteur-ehfpqq`
 
 ---
 
@@ -303,10 +306,10 @@ chmod +x robot_env.sh activate_tv.sh start_fsm.sh start_robot.sh start_editor.sh
 source activate_tv.sh
 
 # (1) 설정 읽기 (ROBOT 은 안 줘도 h2)
-python -c "import sys; sys.path.insert(0,'common'); import robot_env as r; print(r.ROBOT, r.URDF_PATH, r.SDK_DIR)"
+python -c "from pitron.core import robot_env as r; print(r.ROBOT, r.URDF_PATH, r.SDK_DIR)"
 
 # (2) 다른 ROBOT → 거부되어야 정상
-ROBOT=g1 python -c "import sys; sys.path.insert(0,'common'); import robot_env"     # ❌ H2 전용 메시지 + 종료코드 2
+ROBOT=g1 python -c "from pitron.core import robot_env"     # ❌ H2 전용 메시지
 
 # (3) 핵심 패키지
 python -c "import numpy, cv2, torch, pyrealsense2, pinocchio, casadi, unitree_sdk2py; print('OK')"
@@ -321,20 +324,92 @@ print('imencode', cv2.imencode('.jpg', np.zeros((480,640,3), np.uint8))[0])"
 python -c "import pyrealsense2 as rs; print(rs.context().devices[0].get_info(rs.camera_info.name))"
 
 # (6) (선택) IK 벤치마크 — 스레드 고정 시 수 ms
-cd common && python -c "
+python -c "
 import time, numpy as np, pinocchio as pin
-import robot_env
-from ctrl.robot_arm_ik import ArmIK
+from pitron.motion.robot_arm_ik import ArmIK
 ik = ArmIK(); q=np.zeros(14); dq=np.zeros(14)
 L=pin.SE3(pin.Quaternion(1,0,0,0),np.array([0.3, 0.2,0.1])).homogeneous
 R=pin.SE3(pin.Quaternion(1,0,0,0),np.array([0.3,-0.2,0.1])).homogeneous
 ik.solve_ik(L,R,q,dq); t=time.time()
 for _ in range(50): ik.solve_ik(L,R,q,dq)
-print(f'IK avg: {(time.time()-t)/50*1000:.1f} ms')"; cd ..
+print(f'IK avg: {(time.time()-t)/50*1000:.1f} ms')"
 
 # (7) 로봇 식별값 (로봇 연결 후, 읽기 전용) — 3단계 안전장치 기준값 측정용
 python tools/check_robot_id.py
 ```
+
+---
+
+## 14. 손목 카메라 도구 (`v4l-utils`)
+
+손목 카메라의 동적 프레임레이트 (어두우면 fps 가 떨어짐) 를 끄는 데 씁니다 (`pitron/learning/recorder.py`). 없으면 경고만 하고 계속합니다.
+
+```bash
+sudo apt install -y v4l-utils
+v4l2-ctl --list-devices          # 손목 카메라 두 개가 보이면 정상
+```
+
+---
+
+## 15. lerobot 환경 (`lerobot` — 수집 · 추론)
+
+데이터 수집 (LeRobot v3 변환) · 추론 · 실기 전 점검이 쓰는 환경입니다 (tv 와 별개, CPU torch + OpenVINO). 4단계 conda 가 있어야 합니다.
+
+```bash
+cd ~/project/h2-motion-control && ./apps/trainer/install_lerobot.sh robot
+```
+
+- 끝에 `OpenVINO 장치 (ACT 추론): ['CPU', 'GPU', 'NPU']` 처럼 나오면 정상 (미니 PC 2026-11-25: `['CPU', 'NPU']`).
+- 이 PC 에서 학습도 하려면 (Intel GPU): `./apps/trainer/install_lerobot.sh train-xpu` — 자세한 것은 `apps/trainer/README.md`.
+
+---
+
+## 16. VR 조작 (Quest) — 데이터 수집할 때
+
+### 16-1. xr_teleoperate · televuer (tv 안)
+
+```bash
+cd ~ && git clone --recurse-submodules https://github.com/unitreerobotics/xr_teleoperate
+source ~/project/h2-motion-control/activate_tv.sh
+cd ~/xr_teleoperate/teleop/televuer && pip install -e .
+pip install 'vuer[all]==0.0.60' "params-proto>=2.13,<3"
+```
+
+- 위치는 `~/xr_teleoperate` (다른 곳이면 환경변수 `XR_DIR`).
+- `params-proto` 3.x 는 vuer 0.0.60 과 안 맞음.
+- H2 팔 IK (`H2_ArmIK`) 는 7단계의 pinocchio 3.1 · casadi · meshcat · logging-mp 를 씁니다.
+
+### 16-2. 인증서 (Quest 브라우저가 https 로 붙음)
+
+```bash
+mkdir -p ~/.config/xr_teleoperate && cd ~/.config/xr_teleoperate && openssl req -x509 -nodes -days 3650 -newkey rsa:2048 -keyout key.pem -out cert.pem -subj "/CN=localhost"
+```
+
+- 자체 서명 인증서라 Quest 브라우저에서 처음 열 때 보안 경고가 나올 수 있음 → 계속 진행 (확인 필요).
+
+### 16-3. adb (Quest USB)
+
+```bash
+sudo apt install -y adb
+```
+
+- Quest: 개발자 모드 켜기 (Meta 계정 · 앱에서 — 방법은 Meta 공식 안내 확인 필요) → USB 로 미니 PC 에 연결 → 헤드셋 안 **"USB 디버깅 허용"**.
+- `adb devices` 에 헤드셋이 `device` 로 나오면 정상. `no permissions` 면 udev 규칙: `sudo apt install -y android-sdk-platform-tools-common` 후 케이블 다시 꽂기 (확인 필요).
+
+확인: 홈 → 데이터 수집 → 가상 연습 → VR 연결 칸에서 [연결] → "연결 프로그램 ● 켜짐".
+
+---
+
+## 17. 첫 실행 · 확인
+
+```bash
+cd ~/project/h2-motion-control && ./launcher.sh
+```
+
+- 브라우저 `http://localhost/` (다른 PC 에서는 `http://<미니 PC IP>/`, IP 는 `hostname -I`).
+- 설정 → **환경** 칸: 코드 버전 (브랜치 `claude/friendly-pasteur-ehfpqq`) · lerobot (수집 · 추론) `있음`.
+- (선택) PC 마다 다른 값: `cp config/local.example.yaml config/local.yaml` 후 고침 — 유선 카드 이름 (`dds_interface`) · 학습 PC 주소 (`trainer_url`) · 추론 작업 범위 (`policy_tcp_box`).
+- 그다음은 사용 가이드 [`docs/guide/README.md`](./docs/guide/README.md) — 시작 · 설정 → 시뮬레이터 → 데이터 수집 → 추론.
 
 ---
 
@@ -358,4 +433,7 @@ python tools/check_robot_id.py
 | Dex1 보정 `only one successful change is allowed each power-up` | 그리퍼 24 V 전원 껐다 켜고 다시 (10-2) |
 | Dex1 펴진 상태 q 가 음수 · 벌리라는 명령에 안 움직임 | 덜 닫힌 채 보정됨 — 10-2 다시 |
 | `pickle.load` 시 `class version ...` | 다른 pinocchio 버전의 캐시 → `robots/h2/` 의 `robot.yaml ik_cache` 파일 삭제 후 재생성 |
+| 수집 화면 VR 연결 — `xr_teleoperate 없음` | 16-1 (`~/xr_teleoperate`, 다른 곳이면 `XR_DIR`) |
+| VR 연결 — Quest (USB) `adb 없음` · `권한 허용 필요` | 16-3 · 헤드셋 안 "USB 디버깅 허용" |
+| 수집 · 추론 — `lerobot 로봇 (수집 · 추론) 환경 없음` | 15단계 |
 | 서버가 남아 있음 | `./start_robot.sh` 가 시작 시 TERM → 대기 → KILL 로 정리. 수동: `pgrep -af "python.*(rs_stream|arm_server|robot_server)"` 확인 후 `kill` |
