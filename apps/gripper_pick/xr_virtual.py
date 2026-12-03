@@ -84,7 +84,8 @@ class Mjpeg:
         return self.img if self.img is not None and time.time() - self.t < age else None
 
 
-STALE_S = 0.5      # Quest 값 (머리 · 양손 자세) 이 이 시간 동안 한 비트도 안 바뀌면 입력 끊김 → 팔은 그 자리 (연결 끊김 · 컨트롤러 꺼짐)
+STALE_S = 0.5      # Quest 값 (머리 · 손마다) 이 이 시간 동안 한 비트도 안 바뀌면 그 입력 끊김 → 그 손은 그 자리 (연결 끊김 · 컨트롤러 꺼짐)
+JUMP_M = {"head": 0.15, "left": 0.30, "right": 0.30}   # 루프 한 번 사이 위치 변화 상한 [m] (30 Hz 에서 머리 4.5 m/s · 손 9 m/s) — 넘으면 끊김과 같이 다시 잡기
 
 def compose(head, wl, wr, banner):
     """머리 카메라 640×480 + 아래 왼쪽 · 오른쪽에 손목 카메라 (220×165). 없으면 안내 글자."""
@@ -208,7 +209,11 @@ def main():
     dt = 1.0 / a.hz
     n_ok, t_print, t_poll = 0, time.monotonic(), 0.0
     live = {"input": False}
-    fresh = {"sig": None, "t": 0.0}            # Quest 값이 마지막으로 바뀐 때 — 연결이 끊겨도 televuer 는 마지막 값 (그립 눌림 포함) 을 그대로 둠
+    # Quest 값 (머리 · 왼손 · 오른손) 마다 마지막으로 바뀐 때 — 연결이 끊겨도 televuer 는 마지막 값 (그립 눌림 포함) 을 그대로 둠.
+    #   2026-12-03 실기: 페이지가 다시 붙은 뒤 머리 값만 바뀌고 손 · 그립은 끊기기 전 값 → 머리 기준 손 목표가 옮겨져 팔이 올라감
+    fresh = {k: {"sig": None, "t": 0.0} for k in ("head", "left", "right")}
+    armed = {"left": False, "right": False}    # 다시 잡기: 끊김 · 추적 잃음 뒤에는 그립을 한 번 놓았다 다시 눌러야 그 손이 움직임
+    prev_p = {"head": None, "left": None, "right": None}   # 지난 루프의 위치 — 한 번에 튀면 (페이지 다시 붙음 · 추적 튐) 바로 멈춤
 
     def pose_ok(M):
         """televuer 가 추적을 잃으면 행렬이 0 (det 0) → tv_wrapper 가 고정 기본 자세 (CONST_*_POSE) 로 바꿔 내보냄 — 그 손은 안 씀."""
@@ -240,17 +245,35 @@ def main():
                         HAND_OFF.update(left=np.array([ho[0], ho[1], ho[2]], float), right=np.array([ho[0], -ho[1], ho[2]], float))
                     base = f"ROBOT ON {float(s['max_vel']):.2f} rad/s - hold GRIP to move"
                     sess.update(active=True, epoch=s["epoch"], vmax=a.joint_vmax or float(s["max_vel"]), base=base, msg=base)
+                    armed.update(left=False, right=False)    # 새 세션: 그립을 놓은 것을 본 뒤부터 (시작 전부터 쥐고 있던 그립으로는 안 움직임)
                     print(f"[xr] 실제 팔 세션 #{s['epoch']} 시작 — 그립을 누른 손만 움직임", flush=True)
             except Exception:  # noqa: BLE001
                 pass
         d = tv.get_tele_data()
         raw = {"head": tv.tvuer.head_pose, "left": tv.tvuer.left_arm_pose, "right": tv.tvuer.right_arm_pose}
-        sig = np.concatenate([np.asarray(m, dtype=float).ravel() for m in raw.values()])
         t_now = time.monotonic()
-        if fresh["sig"] is None or not np.array_equal(sig, fresh["sig"]):
-            fresh.update(sig=sig, t=t_now)
-        stale = t_now - fresh["t"] > STALE_S          # 사람 손 · 머리 추적값은 매 프레임 조금씩 바뀜 → 그대로면 입력이 끊긴 것
-        ready = bool(d.motion_data_ready) and not stale and pose_ok(raw["head"])
+        for k, M in raw.items():                      # 사람 손 · 머리 추적값은 매 프레임 조금씩 바뀜 → 그대로면 그 입력이 끊긴 것
+            sig = np.asarray(M, dtype=float).ravel()
+            if fresh[k]["sig"] is None or not np.array_equal(sig, fresh[k]["sig"]):
+                fresh[k].update(sig=sig, t=t_now)
+        ok = {k: t_now - fresh[k]["t"] <= STALE_S and pose_ok(raw[k]) for k in raw}
+        jump = {}
+        for k, M in raw.items():                      # 루프 한 번 (1/hz 초) 에 사람이 낼 수 없는 만큼 옮겨짐 → 그 값은 안 믿음
+            p_now = np.asarray(M, dtype=float)[:3, 3]
+            jump[k] = prev_p[k] is not None and float(np.linalg.norm(p_now - prev_p[k])) > JUMP_M[k]
+            prev_p[k] = p_now
+        if jump["head"]:
+            jump["left"] = jump["right"] = True       # 머리가 튀면 머리 기준 손 목표가 같이 옮겨짐 (2026-12-03 실기)
+        stale = not ok["head"]
+        ready = bool(d.motion_data_ready) and ok["head"]
+        squeeze = {"left": float(d.left_ctrl_squeezeValue) > 0.5, "right": float(d.right_ctrl_squeezeValue) > 0.5}
+        for sd in ("left", "right"):
+            if not (ready and ok[sd]) or jump[sd]:
+                if armed[sd] and sess["active"]:
+                    print(f"[xr] {'왼' if sd == 'left' else '오른'}손 입력 끊김 · 추적 잃음 — 그 손 멈춤, 그립을 놓았다 다시 눌러야 움직임", flush=True)
+                armed[sd] = False
+            elif a.no_deadman or not squeeze[sd]:
+                armed[sd] = True                      # 놓은 것을 봤음 → 다음 누름부터 따라감
         live["input"] = ready
         if real and sess["active"] and not ready:
             # Quest 입력이 아직 없음 (VR 안 들어감 · 화면 꺼짐) — 그 자리 유지 명령만 보내 세션을 살려 둠 (팔은 안 움직임)
@@ -269,8 +292,8 @@ def main():
             pin.framesForwardKinematics(m, arm_ik.reduced_robot.data, q_last)
             now = {"left": arm_ik.reduced_robot.data.oMf[arm_ik.L_hand_id].homogeneous.copy(),
                    "right": arm_ik.reduced_robot.data.oMf[arm_ik.R_hand_id].homogeneous.copy()}
-            press = {"left": (a.no_deadman or float(d.left_ctrl_squeezeValue) > 0.5) and pose_ok(raw["left"]),
-                     "right": (a.no_deadman or float(d.right_ctrl_squeezeValue) > 0.5) and pose_ok(raw["right"])}   # 추적 잃은 손은 그립을 눌러도 안 움직임
+            # 그 손 값이 살아 있고 (안 멈춤 · 추적 중) 끊김 뒤 그립을 다시 누른 손만
+            press = {sd: (a.no_deadman or squeeze[sd]) and ok[sd] and armed[sd] for sd in ("left", "right")}
             # xr_teleoperate 그대로 (절대 위치 · 컨트롤러 방향) + 위치 고정 오프셋 (gripper.yaml xr_view.hand_offset_m, 세션 내내 같음)
             #   2026-11-10: 상대 위치 · 방향 고정 등을 시험했으나 처음 방식이 가장 자연스러움 (사용자) — 처음 방식의 문제였던
             #   '로봇 손이 사람 손보다 앞' 만 오프셋으로 당김 (사람이 편한 자리에 손을 들면 로봇은 준비 자세 근처)
@@ -302,7 +325,9 @@ def main():
                     n_ok += 1
                     h = res.get("hands") or {}
                     stops = [f"{k[0].upper()}:{en(v.get('reason', ''))}" for k, v in h.items() if v.get("level") == "stop"]
-                    sess["msg"] = ("STOP: " + " / ".join(stops))[:60] if stops else sess["base"]
+                    rearm = [sd[0].upper() for sd in ("left", "right") if squeeze[sd] and not armed[sd]]
+                    sess["msg"] = (("STOP: " + " / ".join(stops))[:60] if stops else
+                                   f"{'/'.join(rearm)}: release GRIP, press again" if rearm else sess["base"])
                 except urllib.error.HTTPError as e:
                     sess.update(active=False, msg="ROBOT OFF - press VR START on pick web")
                     print(f"[xr] 실제 팔 세션 끝 ({e.code}: {e.read().decode(errors='ignore')[:120]})", flush=True)
