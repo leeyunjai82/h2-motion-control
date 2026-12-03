@@ -340,7 +340,7 @@ class PolicyRunner:
             pts[side] = [mdl.d.oMi[mdl.jid[side][n]].translation.copy() for n in ("elbow", "wrist_roll", "wrist_yaw")]
             pts[side].append(mdl.tcp(qm, side).translation.copy())
         for side in self.pc.SIDES:
-            g = mdl.body_gap(qm, side)
+            g = mdl.body_gap_surface(qm, side)
             if g is not None and g < float(cfg.get("body_clear_m", self.pc.P["body_clear_m"])):
                 return f"{side} 몸통 {g * 100:.0f} cm"
             back = min(float(p[0]) for p in pts[side])

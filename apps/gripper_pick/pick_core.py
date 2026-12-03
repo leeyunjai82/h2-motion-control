@@ -87,6 +87,135 @@ ENVELOPE = np.array([[x, y, z] for x in (-0.123, -_mm("body_back_mm")) for y in 
                      for z in (-_mm("pad_h_half_mm"), _mm("pad_h_half_mm"))])
 
 
+# 팔 겉면 점 (링크 프레임, m) — VR · 정책 몸통 검사용 (겉면 ↔ 몸통 앞면). H2 메시 (robots/h2/meshes) 의 정점 그대로.
+#   팔꿈치 · 손목 roll · pitch · yaw 링크. 손목 yaw 메시는 기본 손이 합쳐져 있어 손 장착면 (x 0.0577, FACTS.md) 앞은 뺌
+#   → 그 앞은 Dex1 어댑터 (원통, gripper.yaml dex1_view.adapter_m) + 그리퍼 겉 상자 (ENVELOPE) 로 봄.
+#   메시에 없는 케이블 · 덮개는 빠짐 (여유는 body_clear_m 로)
+SURF_LINKS = ("elbow", "wrist_roll", "wrist_pitch", "wrist_yaw")
+HAND_MOUNT_X = 0.0577
+
+
+def _stl_vertices(path):
+    import struct
+    with open(path, "rb") as f:
+        b = f.read()
+    n = struct.unpack("<I", b[80:84])[0] if len(b) >= 84 else -1
+    if n >= 0 and 84 + n * 50 == len(b):
+        a = np.frombuffer(b[84:84 + n * 50], dtype=np.dtype([("n", "<3f4"), ("v", "<9f4"), ("a", "<u2")]))
+        v = a["v"].reshape(-1, 3)
+    else:
+        v = np.array([[float(x) for x in ln.split()[1:4]] for ln in b.decode("ascii", "replace").splitlines()
+                      if ln.strip().startswith("vertex")], dtype=np.float32)
+    if len(v) == 0:
+        sys.exit(f"[pick] 메시 정점 없음: {path}")
+    return np.unique(v, axis=0).astype(float)
+
+
+def _adapter_points():
+    """Dex1 어댑터 (손목 wrist_yaw 기준, m) — 원통 (adapter_m) + 사용자 STL 이 있으면 그 정점도 (xr_viewer 와 같은 변환)."""
+    dv = (CFG.get("xr_view") or {}).get("dex1_view") or {}
+    if "adapter_m" not in dv:
+        sys.exit("[pick] gripper.yaml xr_view.dex1_view.adapter_m 없음 — 몸통 검사에 씀")
+    ad = [float(v) for v in dv["adapter_m"]]
+    k = 16
+    ring = (ad[2] / 2) / math.cos(math.pi / k)       # 원 바깥에 접하는 16 각형 (원통을 다 덮게)
+    pts = [np.array([[x, ring * math.cos(2 * math.pi * i / k), ring * math.sin(2 * math.pi * i / k)]
+                     for x in (ad[0], ad[1]) for i in range(k)])]
+    a = dv.get("adapter_stl")
+    if a:
+        p = os.path.join(robot_env.REPO_ROOT, str(a["path"]))
+        if os.path.isfile(p):
+            v = _stl_vertices(p)
+            pts.append((v - np.asarray(a["origin_mm"], dtype=float)) @ np.asarray(a["rot"], dtype=float).T * float(a["scale"])
+                       + np.asarray(a["at_m"], dtype=float))
+    return np.vstack(pts)
+
+
+def _surface_points():
+    out = {}
+    adapter = _adapter_points()
+    for s in SIDES:
+        out[s] = {}
+        for ln in SURF_LINKS:
+            p = os.path.join(robot_env.MESH_DIR, f"{s}_{ln}_link.stl")
+            if not os.path.isfile(p):
+                sys.exit(f"[pick] 팔 메시 없음: {p} — 몸통 검사에 씀")
+            v = _stl_vertices(p)
+            if ln == "wrist_yaw":
+                v = np.vstack([v[v[:, 0] < HAND_MOUNT_X], adapter])
+            out[s][ln] = v
+    return out
+
+
+SURF = _surface_points()
+_cz = P.get("chest_cam_zone") or {}
+try:
+    CHEST_ZONE = {"front_x": float(_cz["front_x"]), "half_y": float(_cz["half_y"]), "z": [float(v) for v in _cz["z"]]}
+except (KeyError, TypeError, ValueError):
+    sys.exit("[pick] gripper.yaml pick.chest_cam_zone (front_x · half_y · z) 없음 — 몸통 검사에 씀")
+if CHEST_ZONE["front_x"] < float(P["body_front_x"]) or len(CHEST_ZONE["z"]) != 2:
+    sys.exit("[pick] pick.chest_cam_zone 값이 이상함 (front_x ≥ body_front_x · z [아래, 위])")
+
+# 몸 앞면 지도 (VR · 정책 몸통 검사) — 팔 · 손을 뺀 링크 (pelvis · 엉덩이 · 허리 · torso · 머리) 메시를 기본 자세로 놓고
+#   pelvis (y, z) 1 cm 칸마다 가장 앞 x. 평면 하나 (body_front_x 0.097) 대신 — 가슴 가운데 0.097 · 옆 모서리 · 아래는 0.02–0.08.
+#   칸을 둘레 FRONT_GROW 만큼 넓힘 (옆 · 위아래로 다가와도 그만큼 미리 봄). 몸이 없는 칸 = 검사 안 함.
+#   움직이는 곳은 넉넉히: 머리 (z ≥ 0.50, 돌고 숙임) ≥ 0.11 · 아래 (z < 0.10, 다리 관절 근처) ≥ 0.08. 가슴 카메라 거치대 구역은 chest_cam_zone.
+#   허리 관절은 0 으로 가정 (VR · 정책 중 허리를 안 돌림)
+FRONT_CELL, FRONT_GROW = 0.01, 0.03
+FRONT_Y, FRONT_Z = (-0.25, 0.25), (-0.12, 0.85)
+ARM_WORDS = ("shoulder", "elbow", "wrist", "hand")
+
+
+def _front_map():
+    import xml.etree.ElementTree as ET
+    full = pin.buildModelFromUrdf(robot_env.URDF_PATH)
+    fd = full.createData()
+    pin.framesForwardKinematics(full, fd, pin.neutral(full))
+    base = os.path.dirname(robot_env.URDF_PATH)
+    pts = []
+    for link in ET.parse(robot_env.URDF_PATH).getroot().findall("link"):
+        name = link.get("name")
+        mesh = link.find("visual/geometry/mesh")
+        if mesh is None or any(w in name for w in ARM_WORDS) or not full.existFrame(name):
+            continue
+        org = link.find("visual/origin")
+        if org is not None and any(abs(float(v)) > 1e-9 for v in (org.get("xyz", "0 0 0") + " " + org.get("rpy", "0 0 0")).split()):
+            sys.exit(f"[pick] {name} visual origin 이 0 이 아님 — 몸 앞면 지도에 반영 안 됨")
+        M = fd.oMf[full.getFrameId(name)]
+        pts.append(_stl_vertices(os.path.join(base, mesh.get("filename"))) @ M.rotation.T + M.translation)
+    p = np.vstack(pts)
+    ny = int(round((FRONT_Y[1] - FRONT_Y[0]) / FRONT_CELL)) + 1
+    nz = int(round((FRONT_Z[1] - FRONT_Z[0]) / FRONT_CELL)) + 1
+    grid = np.full((ny, nz), -np.inf)
+    iy = np.round((p[:, 1] - FRONT_Y[0]) / FRONT_CELL).astype(int)
+    iz = np.round((p[:, 2] - FRONT_Z[0]) / FRONT_CELL).astype(int)
+    ok = (iy >= 0) & (iy < ny) & (iz >= 0) & (iz < nz)
+    np.maximum.at(grid, (iy[ok], iz[ok]), p[ok, 0])
+    g = int(round(FRONT_GROW / FRONT_CELL))
+    grown = grid.copy()
+    for dy in range(-g, g + 1):
+        for dz in range(-g, g + 1):
+            if dy * dy + dz * dz > g * g:
+                continue
+            sh = np.full_like(grid, -np.inf)
+            sh[max(dy, 0):ny + min(dy, 0), max(dz, 0):nz + min(dz, 0)] = grid[max(-dy, 0):ny + min(-dy, 0), max(-dz, 0):nz + min(-dz, 0)]
+            grown = np.maximum(grown, sh)
+    ys = FRONT_Y[0] + np.arange(ny) * FRONT_CELL
+    zs = FRONT_Z[0] + np.arange(nz) * FRONT_CELL
+    Y, Z = np.meshgrid(ys, zs, indexing="ij")
+    body = np.isfinite(grown)
+    grown[body & (Z >= 0.50)] = np.maximum(grown[body & (Z >= 0.50)], 0.11)          # 머리 (돌고 숙임)
+    grown[body & (Z < 0.10)] = np.maximum(grown[body & (Z < 0.10)], 0.08)            # 아래 (엉덩이 관절 근처)
+    cz = CHEST_ZONE
+    chest = (np.abs(Y) < cz["half_y"]) & (Z >= cz["z"][0]) & (Z <= cz["z"][1])
+    grown[chest] = np.maximum(grown[chest], cz["front_x"])                             # 가슴 카메라 거치대
+    grown[Z < float(P["body_z_min"])] = -np.inf                                        # 그 아래 (다리 · 테이블 쪽) 는 몸통 검사 안 함
+    return grown
+
+
+FRONT = _front_map()
+
+
 # ---------------- 그리퍼 q ↔ mm ----------------
 def gap_mm(q):
     return float(q) * MM_PER_RAD
@@ -109,7 +238,7 @@ class Model:
             self.fid[side] = m.getFrameId(f"{side}_tcp")
         self.q_slot = [ARM.index(int(J["map"][m.names[j]])) for j in range(1, m.njoints)]
         self.qname = {m.joints[j].idx_q: m.names[j] for j in range(1, m.njoints)}
-        self.jid = {s: {n: m.getJointId(f"{s}_{n}_joint") for n in ("elbow", "wrist_roll", "wrist_yaw")} for s in SIDES}
+        self.jid = {s: {n: m.getJointId(f"{s}_{n}_joint") for n in ("elbow", "wrist_roll", "wrist_pitch", "wrist_yaw")} for s in SIDES}
         self.idx = {s: [m.joints[j].idx_q for j in range(1, m.njoints) if m.names[j].startswith(s + "_")] for s in SIDES}
         if m.nq != 14 or sorted(self.q_slot) != list(range(14)) or any(len(v) != 7 for v in self.idx.values()):
             sys.exit(f"[pick] 축소 모델이 팔 14 축이 아님 (nq {m.nq})")
@@ -153,6 +282,24 @@ class Model:
         pts += list(ENVELOPE @ T.rotation.T + T.translation)
         xs = [p[0] for p in pts if abs(p[1]) < float(P["body_half_y"]) and p[2] > float(P["body_z_min"])]
         return (min(xs) - float(P["body_front_x"])) if xs else None
+
+    def body_gap_surface(self, qm, side):
+        """VR · 정책용: 팔 겉면 (메시 정점 · 어댑터 · 그리퍼 겉 상자) 의 x − 그 높이 · 좌우의 몸 앞면 x (FRONT 지도) 최소 [m].
+        몸 앞에 점이 없으면 None. body_gap (관절 중심 + 평면 하나) 과 달리 양쪽 다 실제 모양 — 기준 body_clear_m 이 실제 앞뒤 거리."""
+        pin.forwardKinematics(self.m, self.d, qm)
+        T = self.tcp(qm, side)
+        pts = [ENVELOPE @ T.rotation.T + T.translation]
+        for ln, v in SURF[side].items():
+            M = self.d.oMi[self.jid[side][ln]]
+            pts.append(v @ M.rotation.T + M.translation)
+        p = np.vstack(pts)
+        iy = np.round((p[:, 1] - FRONT_Y[0]) / FRONT_CELL).astype(int)
+        iz = np.round((p[:, 2] - FRONT_Z[0]) / FRONT_CELL).astype(int)
+        ok = (iy >= 0) & (iy < FRONT.shape[0]) & (iz >= 0) & (iz < FRONT.shape[1])
+        front = np.full(len(p), -np.inf)
+        front[ok] = FRONT[iy[ok], iz[ok]]
+        sel = np.isfinite(front)
+        return float(np.min(p[sel, 0] - front[sel])) if sel.any() else None
 
     def lowest(self, qm, side):
         """그리퍼 겉 점 중 가장 낮은 z (pelvis)."""

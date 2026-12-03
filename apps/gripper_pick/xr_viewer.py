@@ -92,7 +92,7 @@ class Viewer:
     def check(self, qm, side):
         """→ (이유 목록, 값 dict). 이유가 있으면 그 자세는 쓰지 않음."""
         mdl, why = self.mdl, []
-        g = mdl.body_gap(qm, side)
+        g = mdl.body_gap_surface(qm, side)
         T = mdl.tcp(qm, side)
         pts = pc.ENVELOPE @ T.rotation.T + T.translation
         front = pts[pts[:, 0] > float(V["table_x_min_m"])]       # 테이블은 몸 앞 이 x 부터 — 옆으로 내린 팔은 검사 안 함
@@ -101,8 +101,8 @@ class Viewer:
         back = min(float(min(p[0] for p in self.arm_pts(qm, side)[1:])), float(pts[:, 0].min()))   # 팔꿈치 · 손목 · 그리퍼 가장 뒤
         if back < float(V["back_limit_m"]):
             why.append(f"뒤로 {back * 100:.0f} cm (한계 {float(V['back_limit_m']) * 100:.0f})")
-        if g is not None and g < float(P["body_clear_m"]):
-            why.append(f"몸통 {g * 100:.0f} cm (최소 {float(P['body_clear_m']) * 100:.0f})")
+        if g is not None and g < float(V["body_clear_m"]):
+            why.append(f"몸통 {g * 100:.0f} cm (최소 {float(V['body_clear_m']) * 100:.0f})")
         if low is not None and low * 1000 < float(P["tip_clear_mm"]):
             why.append(f"테이블 {low * 1000:.0f} mm (최소 {float(P['tip_clear_mm']):.0f})")
         if ag < float(V["arm_gap_m"]):
@@ -282,7 +282,7 @@ class View:
         e = pc.ENVELOPE
         return {"visuals": self.visuals, "dex1": self.dex1, "table_z": self.t.table_z,
                 "body": {"front_x": float(P["body_front_x"]), "half_y": float(P["body_half_y"]), "z_min": float(P["body_z_min"]),
-                         "clear": float(P["body_clear_m"])},
+                         "clear": float(V["body_clear_m"])},
                 "envelope": {"min": e.min(axis=0).round(4).tolist(), "max": e.max(axis=0).round(4).tolist()}}
 
     def poses(self):

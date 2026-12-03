@@ -450,7 +450,7 @@
   // ---------- 문장 전체가 같을 때만 (화면 글자 그대로 — 짧은 말이 다른 문장 속에서 바뀌지 않게) ----------
   const EXACT = {
     "몸통 최소 거리": "Min. body gap",
-    "팔꿈치 · 손목 · 그리퍼가 몸통 앞면에 이보다 가까우면 그 손 멈춤 (몸 앞쪽만)": "If the elbow · wrist · gripper gets closer than this to the front of the torso, that hand stops (front of the body only)",
+    "팔꿈치 · 손목 · 그리퍼 겉면이 몸통 앞면에 이보다 가까우면 그 손 멈춤 (몸 앞쪽만)": "If the surface of the elbow · wrist · gripper gets closer than this to the front of the torso, that hand stops (front of the body only)",
     "실기는 3D 화면과 실제 팔을 같이 보면서 · 모터 번호 확인은 시뮬레이터 화면 위쪽 [모터 번호 확인 →]": "In real mode, watch the 3D view and the real arms together · motor ID check: [Motor ID check →] at the top of the simulator",
     "로봇 자세 (FSM) · VR 설정 · 실행 상태 · 환경 (모터 번호 확인은 시뮬레이터 화면 위쪽 링크)": "Robot posture (FSM) · VR settings · run status · environment (motor ID check: link at the top of the simulator)",
     "↻ 카메라 다시 연결": "↻ Reconnect cameras",

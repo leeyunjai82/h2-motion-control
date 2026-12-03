@@ -10,7 +10,7 @@ xr_real.py — VR 조작 (xr_teleoperate H2 IK) → 실제 팔 · 그리퍼.  �
    - 시작 조건: 실기 팔 (카메라만 · 다른 동작 중이면 거부) · arm_server hold · 485 보드 · 앞 에피소드 결정 (테이블 · 카메라 숙임은 경고만)
    - 팔 속도: arm_server 스트림 max_vel (기본 gripper.yaml xr_view.real_max_vel 0.3 rad/s, 상한 1.0)
    - 데드맨: 그립(중지)을 누른 손만 팔이 움직임. 그리퍼는 트리거만 따름 — 놓음 75 mm ~ 끝까지 42 mm (물건 50 mm 고정, 그 아래로 안 닫힘)
-   - 손별 검사: 몸통 · 테이블 (잰 평면) · 다른 팔 · 뒤 한계 → 걸리면 그 손은 이번 명령을 버리고 그 자리
+   - 손별 검사: 몸통 (팔 겉면 ↔ 몸통 앞면) · 테이블 (잰 평면) · 다른 팔 · 뒤 한계 → 걸리면 그 손은 이번 명령을 버리고 그 자리
    - 한 번에 크게 다른 목표 (관절 0.5 rad 넘게 — IK 가 튐) 는 버림
    - 명령 · 실측 차이 > pick.track_abort_deg → 세션 끝 (걸리거나 부딪힘)
    - 값이 안 오면: arm_server 가 0.2 초 뒤 그 자리 멈춤, 1.5 초 넘으면 여기서 세션 끝
@@ -97,7 +97,7 @@ class XRTeleop:
     def check(self, qm, side):
         """그 손이 이 자세로 가도 되는지 → 이유 목록 (비면 OK)."""
         mdl, why = self.mdl, []
-        g = mdl.body_gap(qm, side)
+        g = mdl.body_gap_surface(qm, side)
         if g is not None and g < float(self.cfg["body_clear_m"]):
             why.append(f"몸통 {g * 100:.0f} cm")
         T = mdl.tcp(qm, side)

@@ -88,7 +88,7 @@ ACT 는 OpenVINO 로 (CPU · GPU · NPU, 변환 결과는 `<모델>/openvino/` �
 4. 문제가 없으면 테이블 · 물건을 두고 같은 순서로. 반복은 그다음
 
 정책 실행 안전 장치 (모두 `policy.py`, 기준은 DEFAULTS · VR 설정): 학습 범위 ± 0.15 rad · 한 틱 점프 0.15 rad · NaN ·
-몸통 (pick.body_clear_m) · 양팔 사이 · 뒤 한계 (VR 설정과 같은 값) · 테이블 + 5 mm · 작업 범위 (policy_tcp_box, 있으면) ·
+몸통 (팔 겉면 ↔ 몸통 앞면 · 가슴 카메라 거치대, VR 설정 body_clear_m) · 양팔 사이 · 뒤 한계 (VR 설정과 같은 값) · 테이블 + 5 mm · 작업 범위 (policy_tcp_box, 있으면) ·
 지령 ↔ 실측 15° (추론 기다리는 동안에도) · 추론 무응답 15 초 · 최대 90 초 · 팔 속도 0.3 rad/s · 그리퍼는 지금보다 8 mm 만 더 조임.
 ⚠ 이 값들은 소프트웨어 한계 — 하드웨어 · 안전 규격 확인은 따로 (확인 필요)
 
@@ -141,7 +141,7 @@ adb reverse tcp:8012 tcp:8012                               # Quest: https://loc
 - Quest 화면: 머리 카메라 + 아래 양쪽 손목 카메라 (잡기 웹 영상), 위에 상태 (ROBOT ON / STOP: R:TABLE …)
 - 그립(중지) 누른 손만 팔이 움직임 · 뗀 손은 그 자리. 그리퍼는 트리거만 따름: 놓음 75 mm ~ 끝까지 42 mm (물건 50 mm 고정, pick.object_mm), 한 번에 지금 위치보다 8 mm 까지만 조임
 - 시작 조건: 실기 · 다른 동작 없음 · arm_server hold · 485 보드 (테이블 · 카메라 숙임은 경고만 — 테이블을 안 재면 테이블 검사 없이) · 앞 에피소드 결정
-- 손별 멈춤: 몸통 (body_clear_m) · 테이블 (잰 평면 + tip_clear_mm, x > xr_view.table_x_min_m) · 다른 팔 (xr_view.arm_gap_m) ·
+- 손별 멈춤: 몸통 (팔꿈치 · 손목 메시 · 어댑터 · 그리퍼 겉 상자 ↔ 몸통 앞면 x 0.097, 가슴 카메라 거치대 구역은 pick.chest_cam_zone 앞면 — xr_view.body_clear_m 3 cm) · 테이블 (잰 평면 + tip_clear_mm, x > xr_view.table_x_min_m) · 다른 팔 (xr_view.arm_gap_m) ·
   뒤 (xr_view.back_limit_m) · IK 튐 (0.5 rad) → 그 손은 그 명령을 버리고 그 자리
 - 세션 끝: [VR 끝] · [정지] · 입력 1.5 초 없음 · 명령 · 실측 차이 > track_abort_deg · arm_server 거부 → 팔은 마지막 목표에서 멈춤
 - 확인: 가짜 arm_server · 가짜 xr_teleoperate (IK · Quest 입력) · 잡기 웹 --sim 으로 끝까지 (세션 전 송신 0, 데드맨, 그리퍼 유지,
