@@ -41,7 +41,7 @@ PDF 로 보기: [h2_guide.pdf](./h2_guide.pdf)
 
 ## 0. 처음 설치 (새 미니 PC — 한 번)
 
-이미 설치된 미니 PC 면 건너뛰고 1 로 갑니다. 새 PC 는 [**INSTALL.md**](../../INSTALL.md) 를 **순서대로** 따라 합니다 (명령은 그대로 복사).
+이미 설치된 미니 PC 면 건너뛰고 1 로 갑니다. 새 PC 는 [**INSTALL.md**](../../INSTALL.md) 를 **순서대로** 따라 합니다 (명령은 그대로 복사). PDF: [h2_install_guide.pdf](./h2_install_guide.pdf)
 
 | 순서 | 할 일 | INSTALL.md |
 | --- | --- | --- |

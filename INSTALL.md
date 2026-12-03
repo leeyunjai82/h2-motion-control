@@ -2,6 +2,7 @@
 
 외장 Intel mini PC(x86_64)에 **Ubuntu 24.04 LTS** 를 기준으로 설치하는 절차입니다. 순서대로 진행하세요.
 
+- 사용법 (그림) : [`docs/guide/README.md`](./docs/guide/README.md) · 이 문서 PDF : [`docs/guide/h2_install_guide.pdf`](./docs/guide/h2_install_guide.pdf)
 - 사용법 : [`README.md`](./README.md)
 - H2 실측·근거 : [`robots/h2/FACTS.md`](./robots/h2/FACTS.md)
 - 가상환경(tv) 다시 만들기 / 스냅샷 : [`REBUILD_ENV.md`](./REBUILD_ENV.md)
@@ -55,7 +56,8 @@ sudo apt install -y wget curl
 
 ```bash
 source $HOME/miniconda3/bin/activate tv
-python -c "import pyrealsense2 as rs; d=rs.context().devices; print([x.get_info(rs.camera_info.name)+' '+x.get_info(rs.camera_info.usb_type_descriptor) for x in d])"
+python -c "import pyrealsense2 as rs; d=rs.context().devices; \
+print([x.get_info(rs.camera_info.name)+' '+x.get_info(rs.camera_info.usb_type_descriptor) for x in d])"
 # ['Intel RealSense D435I 3.2'] 처럼 나오면 정상 (3.x = USB3)
 conda deactivate
 ```
@@ -112,9 +114,12 @@ conda activate tv
 
 ```bash
 mkdir -p $HOME/project && cd $HOME/project
-git clone -b claude/friendly-pasteur-ehfpqq https://github.com/leeyunjai82/h2-motion-control.git   # tv 활성화 상태 → 가상환경의 git
+# tv 활성화 상태 → 가상환경의 git
+git clone -b claude/friendly-pasteur-ehfpqq \
+    https://github.com/leeyunjai82/h2-motion-control.git
 cd h2-motion-control
-source activate_tv.sh          # 처음 한 번: H2 용 unitree_sdk2py(robot.yaml sdk.commit 814556d)를 third_party/ 에 받음
+# 처음 한 번: H2 용 unitree_sdk2py(robot.yaml sdk.commit 814556d)를 third_party/ 에 받음
+source activate_tv.sh
 ```
 
 - **브랜치 `claude/friendly-pasteur-ehfpqq`** 를 받습니다 — 홈 화면 (모방학습 런처) · 사용 가이드 기능이 이 브랜치에 있습니다 (기본 브랜치 `main` 은 예전 코드).
@@ -140,7 +145,8 @@ pip install meshcat==0.3.2 logging-mp openvino
 
 확인:
 ```bash
-python -c "import numpy, torch, cv2, pinocchio, sksparse, unitree_sdk2py, openvino; from pinocchio import casadi; print('numpy', numpy.__version__, '| torch', torch.__version__)"
+python -c "import numpy, torch, cv2, pinocchio, sksparse, unitree_sdk2py, openvino; \
+from pinocchio import casadi; print('numpy', numpy.__version__, '| torch', torch.__version__)"
 # numpy 1.24.4 | torch 2.4.1+cpu 가 나와야 정상
 ```
 
@@ -226,7 +232,8 @@ git clone https://github.com/unitreerobotics/dex1_1_service.git
 cd dex1_1_service && mkdir build && cd build
 cmake .. -DCMAKE_EXE_LINKER_FLAGS="-L/usr/local/lib -Wl,-rpath,/usr/local/lib"
 make -j$(nproc)
-ldd ../bin/dex1_1_gripper_server | grep -i dds       # /usr/local/lib/libddsc.so.0 · libddscxx.so.0 만 (0debian 없어야 함)
+# /usr/local/lib/libddsc.so.0 · libddscxx.so.0 만 나와야 함 (0debian 없어야 함)
+ldd ../bin/dex1_1_gripper_server | grep -i dds
 ```
 
 - **링커 옵션이 꼭 필요**: 시스템에 Ubuntu 패키지 CycloneDDS (`/lib/x86_64-linux-gnu/libddsc.so.0debian`) 가 있으면 빌드가 그쪽 `ddsc` 를 붙여
@@ -295,7 +302,8 @@ conda deactivate && conda activate tv && echo $OMP_NUM_THREADS   # 1
 ## 12. 실행 권한
 
 ```bash
-chmod +x robot_env.sh activate_tv.sh start_fsm.sh start_robot.sh start_editor.sh start_grab_sim.sh launcher.sh
+chmod +x robot_env.sh activate_tv.sh start_fsm.sh start_robot.sh \
+    start_editor.sh start_grab_sim.sh launcher.sh
 ```
 
 ---
@@ -382,7 +390,9 @@ pip install 'vuer[all]==0.0.60' "params-proto>=2.13,<3"
 ### 16-2. 인증서 (Quest 브라우저가 https 로 붙음)
 
 ```bash
-mkdir -p ~/.config/xr_teleoperate && cd ~/.config/xr_teleoperate && openssl req -x509 -nodes -days 3650 -newkey rsa:2048 -keyout key.pem -out cert.pem -subj "/CN=localhost"
+mkdir -p ~/.config/xr_teleoperate && cd ~/.config/xr_teleoperate && \
+    openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
+    -keyout key.pem -out cert.pem -subj "/CN=localhost"
 ```
 
 - 자체 서명 인증서라 Quest 브라우저에서 처음 열 때 보안 경고가 나올 수 있음 → 계속 진행 (확인 필요).
