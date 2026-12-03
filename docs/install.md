@@ -11,4 +11,4 @@ sudo ufw allow 50000:50050/tcp           # 웹 UI / 서버
 sudo ufw allow 8000/tcp                  # simulator
 ```
 
-전체 설치 절차는 [`../INSTALL.md`](../INSTALL.md) 참고.
+전체 설치 절차는 [`guide/1_install_basic.md`](./guide/1_install_basic.md) 의 1. 설치 참고.

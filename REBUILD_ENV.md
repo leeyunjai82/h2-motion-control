@@ -1,6 +1,6 @@
 # 가상환경(tv) 다시 만들기
 
-`tv` conda 환경을 지우고 다시 만드는 절차입니다. 처음 설치는 [INSTALL.md](./INSTALL.md), 사용법은 [README.md](./README.md).
+`tv` conda 환경을 지우고 다시 만드는 절차입니다. 처음 설치는 [사용 가이드 ① 1. 설치](./docs/guide/1_install_basic.md), 사용법은 [README.md](./README.md).
 
 | 상황 | 방법 |
 | --- | --- |
@@ -90,9 +90,9 @@ conda deactivate && conda deactivate
 
 ---
 
-## 3-B. 처음부터 (INSTALL 5 · 7 · 11 단계)
+## 3-B. 처음부터 (설치 1-5 · 1-7 · 1-11)
 
-스냅샷이 없거나 버전을 새로 받을 때. INSTALL.md 와 같은 명령입니다.
+스냅샷이 없거나 버전을 새로 받을 때. 설치 문서 (docs/guide/1_install_basic.md) 와 같은 명령입니다.
 
 ```bash
 cd ~/project/h2-motion-control

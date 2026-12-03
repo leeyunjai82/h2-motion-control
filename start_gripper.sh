@@ -62,7 +62,7 @@ if [ $SIM -eq 0 ]; then
     read -r -p "   계속하려면 yes 입력: " ans
     [ "$ans" = "yes" ] || { echo "취소"; exit 1; }
   fi
-  [ $BY_LAUNCHER -eq 1 ] || [ -x "$DEX1_BIN" ] || { echo "❌ 그리퍼 서비스 없음: $DEX1_BIN (INSTALL.md 10단계, 다른 위치면 DEX1_BIN=...)" >&2; exit 1; }
+  [ $BY_LAUNCHER -eq 1 ] || [ -x "$DEX1_BIN" ] || { echo "❌ 그리퍼 서비스 없음: $DEX1_BIN (docs/guide/1_install_basic.md 1-10, 다른 위치면 DEX1_BIN=...)" >&2; exit 1; }
   ip -br addr show "$IFACE" 2>/dev/null | grep -q "192.168.123." || {
     echo "❌ $IFACE 에 192.168.123.x 주소 없음 — 로봇 123 대역 포트에 연결됐는지 확인 (ip -br addr)" >&2; exit 1; }
   [ $BY_LAUNCHER -eq 1 ] || sudo -v || exit 1        # 그리퍼 서비스용 — 비밀번호를 여기서 한 번 (끌 때 sudo kill 도 이 인증으로)

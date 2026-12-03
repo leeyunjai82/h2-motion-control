@@ -64,6 +64,6 @@ LeRobot v3 zip (다른 PC)      ──▶  마지막 체크포인트 → model z
 - ACT · diffusion 학습 → 모델 저장 · zip, 지금 마치기 (마지막 체크포인트), loss 곡선, 예전 형식 zip → v3 변환 후 학습
 - 5090 · 미니 PC Intel GPU 위 학습은 아직
 
-다른 PC · 클라우드에서 학습 웹 없이 `lerobot-train` 으로 학습했을 때: `tools/package_model.py` 로 model zip (h2_model.json 포함) — 순서는 [`docs/guide/TRAINING.md`](../../docs/guide/TRAINING.md).
+다른 PC · 클라우드에서 학습 웹 없이 `lerobot-train` 으로 학습했을 때: `tools/package_model.py` 로 model zip (h2_model.json 포함) — 순서는 [`docs/guide/3_train_infer.md`](../../docs/guide/3_train_infer.md) 의 1. 학습.
 
 예전 자체 ACT 학습기 (OpenVINO zip) 는 `tools/legacy_act/` 로 옮김.
