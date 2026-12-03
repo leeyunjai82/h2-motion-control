@@ -220,12 +220,12 @@ def _front_map():
 
 FRONT = _front_map()
 
-# 양팔 사이 검사 (VR · 정책) — 팔 겉면을 작은 구 묶음으로 덮고 (구 반지름 = 그 칸 겉면 점을 다 덮는 크기, 최대 약 2.7 cm),
+# 양팔 사이 검사 (VR · 정책) — 팔 겉면을 작은 구 묶음으로 덮고 (구 = 1.5 cm 칸마다 그 칸 겉면 점을 다 덮는 크기, 반지름 최대 약 2 cm),
 #   왼팔 구 ↔ 오른팔 구 사이 최소 (거리 − 두 반지름) = 겉면 사이 거리의 아래 값 (실제보다 작게만 나옴 → 일찍 멈추는 쪽).
 #   덮는 것: 팔꿈치 · 손목 roll · pitch 메시, 손목 yaw 메시 (손 장착면 뒤), Dex1 어댑터, Dex1 몸체 · 손가락 (닫힘 ~ 최대 벌림 사이 여러 위치),
 #   그리퍼 겉 상자 (ENVELOPE). 어깨 · 위팔은 안 봄 (양팔이 거기서 만나지 않음). 케이블 · 덮개는 메시에 없음 (여유는 arm_clear_m)
-SPHERE_CELL, SAMPLE_STEP = 0.025, 0.006
-LINK_FAR = 0.15         # 링크를 감싸는 구끼리 이보다 멀면 자세히 안 봄 (그 값을 그대로 씀 — 기준 최대 0.10 보다 큼)
+SPHERE_CELL, SAMPLE_STEP = 0.015, 0.004
+ARM_CAP = 0.12          # 다른 팔에서 이보다 먼 구는 자세히 안 봄 (VR 설정 arm_clear_m 최대 0.10 보다 큼)
 
 
 def _sample_tris(tri, step=SAMPLE_STEP):
@@ -379,16 +379,33 @@ class Model:
         xs = [p[0] for p in pts if abs(p[1]) < float(P["body_half_y"]) and p[2] > float(P["body_z_min"])]
         return (min(xs) - float(P["body_front_x"])) if xs else None
 
-    def body_gap_surface(self, qm, side):
-        """VR · 정책용: 팔 겉면 (메시 정점 · 어댑터 · 그리퍼 겉 상자) 의 x − 그 높이 · 좌우의 몸 앞면 x (FRONT 지도) 최소 [m].
-        몸 앞에 점이 없으면 None. body_gap (관절 중심 + 평면 하나) 과 달리 양쪽 다 실제 모양 — 기준 body_clear_m 이 실제 앞뒤 거리."""
+    def surf_pts(self, qm, side):
+        """그 팔 겉면 점 (pelvis) — 팔꿈치 · 손목 메시 정점 · 어댑터 + 그리퍼 겉 상자 꼭짓점."""
         pin.forwardKinematics(self.m, self.d, qm)
         T = self.tcp(qm, side)
         pts = [ENVELOPE @ T.rotation.T + T.translation]
         for ln, v in SURF[side].items():
             M = self.d.oMi[self.jid[side][ln]]
             pts.append(v @ M.rotation.T + M.translation)
-        p = np.vstack(pts)
+        return np.vstack(pts)
+
+    def table_low(self, qm, side, plane, x_min):
+        """테이블 평면 (z = a + b·x + c·y) 위 높이 중 가장 낮은 값 [m] — 그 팔 겉면 (그리퍼 · 손목 · 팔꿈치) 중 x > x_min 인 점만.
+        앞에 점이 없으면 None. 그리퍼만 보면 손목 · 팔꿈치가 더 낮게 내려가 테이블에 닿는 것을 못 잡음."""
+        p = self.surf_pts(qm, side)
+        p = p[p[:, 0] > float(x_min)]
+        if not len(p):
+            return None
+        return float(np.min(p[:, 2] - (plane[0] + plane[1] * p[:, 0] + plane[2] * p[:, 1])))
+
+    def arm_back(self, qm, side):
+        """VR · 정책 뒤 한계용: 그 팔 겉면 가장 뒤 x [m, pelvis]."""
+        return float(self.surf_pts(qm, side)[:, 0].min())
+
+    def body_gap_surface(self, qm, side):
+        """VR · 정책용: 팔 겉면 (메시 정점 · 어댑터 · 그리퍼 겉 상자) 의 x − 그 높이 · 좌우의 몸 앞면 x (FRONT 지도) 최소 [m].
+        몸 앞에 점이 없으면 None. body_gap (관절 중심 + 평면 하나) 과 달리 양쪽 다 실제 모양 — 기준 body_clear_m 이 실제 앞뒤 거리."""
+        p = self.surf_pts(qm, side)
         iy = np.round((p[:, 1] - FRONT_Y[0]) / FRONT_CELL).astype(int)
         iz = np.round((p[:, 2] - FRONT_Z[0]) / FRONT_CELL).astype(int)
         ok = (iy >= 0) & (iy < FRONT.shape[0]) & (iz >= 0) & (iz < FRONT.shape[1])
@@ -398,22 +415,31 @@ class Model:
         return float(np.min(p[sel, 0] - front[sel])) if sel.any() else None
 
     def arm_clear(self, qm):
-        """VR · 정책용: 왼팔 ↔ 오른팔 겉면 사이 거리의 아래 값 [m] (구 묶음 ARM_SPH). 겹치면 음수."""
+        """VR · 정책용: 왼팔 ↔ 오른팔 겉면 사이 거리의 아래 값 [m] (구 묶음 ARM_SPH). 겹치면 음수.
+        ARM_CAP 보다 가까우면 구 묶음 그대로의 값, 멀면 그보다 작거나 같은 값 (판단 기준은 최대 0.10 이라 결과는 같음)."""
         pin.forwardKinematics(self.m, self.d, qm)
-        L, R = [], []
-        for s, acc in (("left", L), ("right", R)):
-            for ln, (C, r, bc, br) in ARM_SPH[s].items():
+        arms = {}
+        for s in SIDES:
+            C, r, B, br = [], [], [], []
+            for ln, (c, rr, bc, bb) in ARM_SPH[s].items():
                 M = self.d.oMi[self.jid[s][ln]]
-                acc.append((C @ M.rotation.T + M.translation, r, M.act(bc), br))
-        best = np.inf
-        for Ca, ra, ba, bra in L:
-            for Cb, rb, bb, brb in R:
-                far = float(np.linalg.norm(ba - bb)) - bra - brb
-                if far > LINK_FAR:
-                    best = min(best, far)
-                    continue
-                g = float((np.linalg.norm(Ca[:, None, :] - Cb[None, :, :], axis=2) - ra[:, None] - rb[None, :]).min())
-                best = min(best, g)
+                C.append(c @ M.rotation.T + M.translation)
+                r.append(rr)
+                B.append(M.act(bc))
+                br.append(bb)
+            arms[s] = (np.vstack(C), np.concatenate(r), np.array(B), np.array(br))
+        (Ca, ra, Ba, bra), (Cb, rb, Bb, brb) = arms["left"], arms["right"]
+        # 1) 한 쪽 구 ↔ 다른 팔 링크를 감싸는 구: 아래 값. ARM_CAP 넘게 먼 구는 자세히 안 봄
+        la = (np.linalg.norm(Ca[:, None] - Bb[None], axis=2) - ra[:, None] - brb[None]).min(axis=1)
+        lb = (np.linalg.norm(Cb[:, None] - Ba[None], axis=2) - rb[:, None] - bra[None]).min(axis=1)
+        best = float(min(la.min(), lb.min()))                 # 모든 구 쌍의 아래 값 (자세히 본 쌍은 아래에서 더 정확히)
+        ka, kb = la < ARM_CAP, lb < ARM_CAP
+        if ka.any() and kb.any():
+            A, Bc = Ca[ka], Cb[kb]
+            d2 = (A * A).sum(1)[:, None] + (Bc * Bc).sum(1)[None] - 2.0 * A @ Bc.T
+            g = float((np.sqrt(np.maximum(d2, 0.0)) - ra[ka][:, None] - rb[kb][None]).min())
+            far = min(float(la[~ka].min()) if (~ka).any() else np.inf, float(lb[~kb].min()) if (~kb).any() else np.inf)
+            best = min(g, far)                                # 자세히 안 본 구는 ARM_CAP 넘게 떨어져 있음
         return best
 
     def lowest(self, qm, side):
@@ -734,6 +760,9 @@ def plan_pick(mdl, q_now_ctrl, side, top, width_mm, height_mm, rpy_deg, bin_pt=N
         if gaps and min(gaps) < float(P["body_clear_m"]):
             reasons.append(f"{sg.name}: 팔 · 그리퍼가 몸통 앞면에 {max(0.0, min(gaps)) * 100:.0f} cm 까지 (최소 {float(P['body_clear_m']) * 100:.0f} cm)"
                            " — 통 · 박스를 몸에서 더 멀리 (통 가운데 pelvis 앞 0.40 m 이상)")
+        bad = path_problem(mdl, sg.qs)                 # VR 과 같은 겉면 기준 (몸통 앞면 지도 · 가슴 카메라 · 양팔)
+        if bad:
+            reasons.append(f"{sg.name}: 몸통 · 양팔 안전 거리 ({bad}) — 통 · 박스를 몸에서 더 멀리")
         low = min(mdl.lowest(qq, side) for qq in sg.qs)
         if low < cmin - 1e-4:
             ref, what = ((out["rim_z"], "통 테두리") if sg.clear_min == clear_bin and clear_bin is not None else (floor_z, "바닥(박스 아랫면)"))
@@ -794,8 +823,40 @@ def arm_ready_check():
 LAST_CMD = {"q": None, "t": 0.0}    # 마지막으로 arm_server 에 보낸 팔 14 축 목표 (제어 순서, rad) — 녹화의 action
 
 
+def _clear_metrics(mdl, qm):
+    """겉면 기준 자기 충돌 여유 {이름: 값 [m]} — 클수록 안전. 몸통 (팔 겉면 ↔ 몸 앞면) · 양팔 겉면 사이.
+    뒤 한계는 안 봄: 준비 · 기본 자세 경로 (경유 자세) 는 팔을 들 때 팔꿈치가 pelvis 뒤 약 23 cm (겉면, 계산) 까지 돎 —
+    VR 뒤 한계 (−0.15) 보다 뒤. 로봇 뒤 25 cm 안은 비워 둘 것 (가이드)."""
+    x = CFG.get("xr_view") or {}
+    out = {"양팔 사이": mdl.arm_clear(qm) - float(x["arm_clear_m"])}
+    for s in SIDES:
+        g = mdl.body_gap_surface(qm, s)
+        out[f"{s} 몸통"] = np.inf if g is None else g - float(x["body_clear_m"])
+    return out
+
+
+def path_problem(mdl, qs, step=0.05):
+    """스크립트 동작 (준비 · 기본 자세 · 잡기) 경로를 실행 전에 VR 과 같은 겉면 기준 (gripper.yaml xr_view 기본값, 몸통 · 양팔) 으로 검사.
+    관절이 step [rad] 움직일 때마다 + 끝. 시작 자세가 이미 기준 안쪽이면 그 값보다 더 나빠지지만 않으면 됨 (빠져나가는 길은 허용).
+    → 문제 설명 또는 ""."""
+    base = _clear_metrics(mdl, qs[0])
+    last = qs[0]
+    for i, q in enumerate(qs[1:], 1):
+        if i != len(qs) - 1 and float(np.max(np.abs(q - last))) < step:
+            continue
+        last = q
+        for k, v in _clear_metrics(mdl, q).items():
+            if v < 0 and v < base[k] - 0.001:
+                return f"{k} {v * 100:+.1f} cm (기준 넘음)"
+    return ""
+
+
 def run_seg(mdl, sg, stop_evt, on_tick=None):
-    """구간 하나를 arm_server /stream 으로. → (ok, 메시지). stop_evt 가 켜지면 그 자리에서 멈춤."""
+    """구간 하나를 arm_server /stream 으로. → (ok, 메시지). stop_evt 가 켜지면 그 자리에서 멈춤.
+    보내기 전에 경로 전체를 겉면 기준으로 검사 (path_problem) — 걸리면 움직이지 않음."""
+    bad = path_problem(mdl, sg.qs)
+    if bad:
+        return False, f"{sg.name}: 경로가 몸통 · 양팔 안전 거리에 걸림 ({bad}) — 움직이지 않음"
     b = call("/stream/begin", {"max_vel": float(getattr(sg, "vmax", P["server_max_vel"]))})
     tok = b["token"]
     start_ctrl = np.radians(np.asarray(b["target_deg"], dtype=float))

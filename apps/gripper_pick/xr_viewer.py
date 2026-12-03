@@ -67,8 +67,6 @@ class Viewer:
         self.hands = {s: Hand(s) for s in SIDES}
         self.lock = threading.Lock()
         self.last_msg, self.last_t, self.rate = 0.0, None, 0.0
-        m = self.mdl.m
-        self.sh_jid = {s: m.getJointId(f"{s}_shoulder_pitch_joint") for s in pc.SIDES}
         self.gap_max = pc.gap_mm(pc.Q_HI)
 
     def reset(self):
@@ -76,14 +74,6 @@ class Viewer:
             self.q = self.q_start.copy()
 
     # ---------- 안전 검사 (표시용) ----------
-    def arm_pts(self, qm, side):
-        mdl = self.mdl
-        pin.forwardKinematics(mdl.m, mdl.d, qm)
-        pts = [mdl.d.oMi[self.sh_jid[side]].translation.copy()]
-        pts += [mdl.d.oMi[mdl.jid[side][n]].translation.copy() for n in ("elbow", "wrist_roll", "wrist_yaw")]
-        pts.append(mdl.tcp(qm, side).translation.copy())
-        return pts
-
     def arm_gap(self, qm):
         return self.mdl.arm_clear(qm)          # 양팔 겉면 사이 (실기와 같은 검사)
 
@@ -91,14 +81,11 @@ class Viewer:
         """→ (이유 목록, 값 dict). 이유가 있으면 그 자세는 쓰지 않음."""
         mdl, why = self.mdl, []
         g = mdl.body_gap_surface(qm, side)
-        T = mdl.tcp(qm, side)
-        pts = pc.ENVELOPE @ T.rotation.T + T.translation
-        front = pts[pts[:, 0] > float(V["table_x_min_m"])]       # 테이블은 몸 앞 이 x 부터 — 옆으로 내린 팔은 검사 안 함
-        low = None if len(front) == 0 else float(front[:, 2].min()) - self.table_z
+        low = mdl.table_low(qm, side, (self.table_z, 0.0, 0.0), V["table_x_min_m"])   # 팔 겉면 중 몸 앞 이 x 부터 (실기와 같음)
         ag = self.arm_gap(qm)
-        back = min(float(min(p[0] for p in self.arm_pts(qm, side)[1:])), float(pts[:, 0].min()))   # 팔꿈치 · 손목 · 그리퍼 가장 뒤
+        back = mdl.arm_back(qm, side)                                 # 팔 겉면 가장 뒤
         if back < float(V["back_limit_m"]):
-            why.append(f"뒤로 {back * 100:.0f} cm (한계 {float(V['back_limit_m']) * 100:.0f})")
+            why.append(f"뒤로 {back * 100:.1f} cm (한계 {float(V['back_limit_m']) * 100:.0f})")
         if g is not None and g < float(V["body_clear_m"]):
             why.append(f"몸통 {g * 100:.1f} cm (최소 {float(V['body_clear_m']) * 100:.0f})")
         if low is not None and low * 1000 < float(P["tip_clear_mm"]):

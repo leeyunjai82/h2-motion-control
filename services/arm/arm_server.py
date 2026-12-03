@@ -118,7 +118,7 @@ class ParkReq(BaseModel):
     arm_deg: Optional[List[float]] = None      # 미지정 시 DEFAULT_ARM_DEG
 
 class StreamBeginReq(BaseModel):
-    max_vel: float = 1.0           # rad/s — 관절마다 지령 사이 이동량 = max_vel × 경과시간 (STREAM_VEL_CAP 로 잘림)
+    max_vel: float = 1.0           # rad/s — 지령 사이 가장 많이 움직이는 관절의 이동량 = max_vel × 경과시간 (STREAM_VEL_CAP 로 잘림, 14 축 같은 비율)
 
 class StreamCmdReq(BaseModel):
     token: str
@@ -493,9 +493,20 @@ async def stream_begin(req: StreamBeginReq = StreamBeginReq()):
             "meas_deg": np.degrees(arm.arm_ctrl.get_current_dual_arm_q()).round(3).tolist()}
 
 
+def stream_step(q_prev, want, step):
+    """지난 목표 → 새 목표 쪽으로 한 번에 갈 수 있는 만큼. 가장 많이 움직일 관절이 step [rad] 을 넘으면 14 축을 같은 비율로 줄임
+    → 팔은 지난 목표와 새 목표를 잇는 직선 (관절 공간) 위에서만 움직임 (잡기 웹이 그 직선을 검사함).
+    관절마다 따로 자르면 먼저 도착하는 관절이 생겨 검사하지 않은 자세를 지나감. → (보낼 목표, 속도 제한에 걸렸는지)"""
+    d = want - q_prev
+    m = float(np.max(np.abs(d))) if len(d) else 0.0
+    if m <= step or m <= 1e-9:
+        return want.copy(), False
+    return q_prev + d * (step / m), True
+
+
 @app.post("/stream/cmd")
 def stream_cmd(req: StreamCmdReq):      # def — 짧은 계산, 스레드풀에서
-    """팔 목표 1회. 지난 목표에서 max_vel × 경과시간(≤0.1 s) 만큼만 움직이고 URDF 한계로 자른다.
+    """팔 목표 1회. 지난 목표에서 새 목표 쪽 직선으로 max_vel × 경과시간(≤0.1 s) 만큼만 움직이고 URDF 한계로 자른다.
     응답: 실제 보낸 목표(target_deg) · 실측(meas_deg) · 속도 제한에 걸렸는지(vel_clip)."""
     if not arm or not arm.arm_ctrl:
         raise HTTPException(503, "Arm 미초기화")
@@ -509,10 +520,8 @@ def stream_cmd(req: StreamCmdReq):      # def — 짧은 계산, 스레드풀에
             raise HTTPException(409, f"스트림 세션 없음 ({_stream['why_end'] or '시작 안 함'})")
         now = time.time()
         dt = min(max(now - _stream["t_last"], 0.0), STREAM_DT_MAX)
-        step = _stream["max_vel"] * dt
         q_prev = _stream["q"]
-        q = np.clip(want, q_prev - step, q_prev + step)
-        vel_clip = bool(np.any(np.abs(q - want) > 1e-6))
+        q, vel_clip = stream_step(q_prev, want, _stream["max_vel"] * dt)
         if ARM_LIMITS is not None:
             q = np.clip(q, ARM_LIMITS[0], ARM_LIMITS[1])
         tau = _gravity_tau(q)

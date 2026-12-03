@@ -30,7 +30,6 @@ import time
 
 import cv2
 import numpy as np
-import pinocchio as pin
 
 import os as _os, sys as _sys  # noqa: E401
 _ROOT = _os.path.abspath(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", ".."))  # 저장소 루트 (pitron)
@@ -45,6 +44,8 @@ FPS = 30.0
 STATE_DIM = 16
 # 모델 state · action 16 → 팔 14 (제어 순서) · 그리퍼: (손, 팔 14 자리, action 팔 7 자리, action 그리퍼 자리)
 PARTS = (("left", slice(0, 7), slice(0, 7), 7), ("right", slice(7, 14), slice(8, 15), 15))
+
+PATH_STEP = 0.05     # 지금 목표 → 새 목표 직선 중간을 이 간격 [rad] 마다 검사 (한 틱 점프 상한 jump_rad 0.15 → 중간 최대 2 곳)
 
 DEFAULTS = {
     "max_s": 90.0,           # 최대 실행 시간 [s]
@@ -334,18 +335,13 @@ class PolicyRunner:
     def body_check(self, qm, cfg):
         """지령 자세 → 문제 (몸통 · 다른 팔 · 뒤 한계) 또는 "". 값은 VR 조작과 같음 (VR 설정 body_clear_m · arm_clear_m · back_limit_m)."""
         mdl = self.mdl
-        pts = {}
-        pin.forwardKinematics(mdl.m, mdl.d, qm)
-        for side in self.pc.SIDES:
-            pts[side] = [mdl.d.oMi[mdl.jid[side][n]].translation.copy() for n in ("elbow", "wrist_roll", "wrist_yaw")]
-            pts[side].append(mdl.tcp(qm, side).translation.copy())
         for side in self.pc.SIDES:
             g = mdl.body_gap_surface(qm, side)
             if g is not None and g < float(cfg.get("body_clear_m", self.pc.P["body_clear_m"])):
                 return f"{side} 몸통 {g * 100:.1f} cm"
-            back = min(float(p[0]) for p in pts[side])
+            back = mdl.arm_back(qm, side)                         # 팔 겉면 가장 뒤
             if back < float(cfg["back_limit_m"]):
-                return f"{side} 뒤로 {back * 100:.0f} cm"
+                return f"{side} 뒤로 {back * 100:.1f} cm"
         ag = mdl.arm_clear(qm)                                    # 양팔 겉면 사이 (구 묶음)
         if ag < float(cfg["arm_clear_m"]):
             return f"양팔 사이 {max(ag, 0.0) * 100:.1f} cm"
@@ -372,7 +368,8 @@ class PolicyRunner:
                 self.user_stop = False
             self.repeat = bool(repeat)
             vr = vr_settings.get()
-            self.cfg.update(arm_clear_m=vr["arm_clear_m"], back_limit_m=vr["back_limit_m"], body_clear_m=vr["body_clear_m"])
+            self.cfg.update(arm_clear_m=vr["arm_clear_m"], back_limit_m=vr["back_limit_m"], body_clear_m=vr["body_clear_m"],
+                            table_x_min_m=vr["table_x_min_m"])
             self.stop_evt.clear()
             self.state = {"running": True, "step": 0, "infer_ms": None, "why_end": "", "phase": "정책", "wait_s": 0.0,
                           "run_no": run_no, "repeat": self.repeat}
@@ -495,6 +492,14 @@ class PolicyRunner:
                 mdl = self.mdl
                 qm = mdl.to_model(cmd)
                 why_body = self.body_check(qm, cfg)            # 몸통 · 양팔 사이 · 뒤 한계 (VR 조작과 같은 기준)
+                if not why_body:                                # 가는 길 (지금 목표 → 새 목표 직선, arm_server 가 그 위로만 감) 중간도
+                    q0 = mdl.to_model(target)
+                    n = int(math.ceil(float(np.max(np.abs(qm - q0))) / PATH_STEP))
+                    for k in range(1, n):
+                        w = self.body_check(q0 + (qm - q0) * (k / n), cfg)
+                        if w:
+                            why_body = "가는 길: " + w
+                            break
                 if why_body:
                     raise PolicyStop(f"{why_body} — 멈춤")
                 for side, *_ in PARTS:                          # 손마다: 작업 범위 · 테이블
@@ -509,6 +514,9 @@ class PolicyRunner:
                         low = mdl.lowest(qm, side)
                         if low < tz + cfg["floor_clear"]:
                             raise PolicyStop(f"{side} 그리퍼가 테이블에 {max(0.0, low - tz) * 1000:.0f} mm 까지 — 멈춤")
+                        arm_low = mdl.table_low(qm, side, r.table_plane, cfg["table_x_min_m"])   # 손목 · 팔꿈치도 (VR 과 같은 앞 끝)
+                        if arm_low is not None and arm_low < cfg["floor_clear"]:
+                            raise PolicyStop(f"{side} 팔 (손목 · 팔꿈치 · 그리퍼) 이 테이블에 {max(0.0, arm_low) * 1000:.0f} mm 까지 — 멈춤")
                 rr = pc.call("/stream/cmd", {"token": tok, "deg": np.degrees(cmd).tolist()}, timeout=1.0)
                 target = np.radians(np.asarray(rr["target_deg"], dtype=float))
                 pc.LAST_CMD.update(q=target.copy(), t=time.time())

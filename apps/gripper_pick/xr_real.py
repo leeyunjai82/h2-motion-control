@@ -12,6 +12,7 @@ xr_real.py — VR 조작 (xr_teleoperate H2 IK) → 실제 팔 · 그리퍼.  �
    - 데드맨: 그립(중지)을 누른 손만 팔이 움직임. 그리퍼는 트리거만 따름 — 놓음 75 mm ~ 끝까지 42 mm (물건 50 mm 고정, 그 아래로 안 닫힘)
    - 손별 검사: 몸통 (팔 겉면 ↔ 몸 앞면) · 다른 팔 (겉면 사이) · 테이블 (잰 평면) · 뒤 한계 → 걸리면 그 손은 이번 명령을 버리고 그 자리
    - 한 번에 크게 다른 목표 (관절 0.5 rad 넘게 — IK 가 튐) 는 버림
+   - 끝 자세만이 아니라 지난 목표 → 새 목표 직선 중간도 0.05 rad 마다 검사 (arm_server 는 14 축 같은 비율로 그 직선 위로만 감)
    - 명령 · 실측 차이 > pick.track_abort_deg → 세션 끝 (걸리거나 부딪힘)
    - 값이 안 오면: arm_server 가 0.2 초 뒤 그 자리 멈춤, 1.5 초 넘으면 여기서 세션 끝
    - [정지] · 입력 끊김 · 안전 검사 · 오류 → 세션 끝 (팔은 마지막 목표에서 멈춤, 0 자세로 가지 않음)
@@ -35,6 +36,7 @@ from pick_core import P
 X = vr_settings.get()       # 시작 때 값 (기본 gripper.yaml xr_view + 웹에서 바꾼 data/settings/vr.json). 세션마다 다시 읽음
 MAX_VEL_CAP = 1.0           # VR 실기 스트림 max_vel 상한 [rad/s]
 JUMP_RAD = 0.5              # 한 명령에서 관절 목표가 이보다 크게 바뀌면 버림 (IK 튐)
+PATH_STEP = 0.05            # 지난 목표 → 새 목표 직선 중간도 이 간격 [rad, 가장 많이 움직이는 관절] 마다 검사 (보통 한 명령 ≈ 0.01 rad 라 중간 없음)
 IDLE_END_S = 1.5            # 이 시간 넘게 명령이 없으면 세션 끝
 if "object_mm" not in P:
     raise SystemExit("[xr] gripper.yaml pick.object_mm (잡는 물건 크기) 없음")
@@ -81,18 +83,21 @@ class XRTeleop:
         self.msg = "꺼짐"
         self.hands = {s: {"state": "대기", "reason": "", "level": "idle"} for s in pc.SIDES}
         self.grip_last = {s: None for s in pc.SIDES}
-        m = self.mdl.m
-        self.sh_jid = {s: m.getJointId(f"{s}_shoulder_pitch_joint") for s in pc.SIDES}
         self.byname = {n: i for i, n in self.mdl.qname.items()}
         threading.Thread(target=self._watchdog, daemon=True).start()
 
     # ---------- 안전 검사 ----------
-    def _arm_pts(self, qm, side):
-        mdl = self.mdl
-        pin.forwardKinematics(mdl.m, mdl.d, qm)
-        pts = [mdl.d.oMi[mdl.jid[side][n]].translation.copy() for n in ("elbow", "wrist_roll", "wrist_yaw")]
-        pts.append(mdl.tcp(qm, side).translation.copy())
-        return pts
+    def _path_why(self, q0, q1, sides):
+        """q0 → q1 직선 (관절 공간 — arm_server 가 14 축 같은 비율로 이 직선 위로만 움직임) 중간 자세를 PATH_STEP 마다 검사.
+        끝 두 자세는 이미 검사함. → 처음 걸린 이유 목록 (비면 OK)"""
+        n = int(math.ceil(float(np.max(np.abs(q1 - q0))) / PATH_STEP))
+        for k in range(1, n):
+            q = q0 + (q1 - q0) * (k / n)
+            for side in sides:
+                why = self.check(q, side)
+                if why:
+                    return why
+        return []
 
     def check(self, qm, side):
         """그 손이 이 자세로 가도 되는지 → 이유 목록 (비면 OK)."""
@@ -100,21 +105,16 @@ class XRTeleop:
         g = mdl.body_gap_surface(qm, side)
         if g is not None and g < float(self.cfg["body_clear_m"]):
             why.append(f"몸통 {g * 100:.1f} cm")
-        T = mdl.tcp(qm, side)
-        env = pc.ENVELOPE @ T.rotation.T + T.translation
         plane = None if getattr(self, "no_table", False) else self.r.table_plane
-        front = env[env[:, 0] > float(self.cfg["table_x_min_m"])]
-        if plane is not None and len(front):
-            zt = plane[0] + plane[1] * front[:, 0] + plane[2] * front[:, 1]
-            low = float(np.min(front[:, 2] - zt))
-            if low * 1000 < float(P["tip_clear_mm"]):
-                why.append(f"테이블 {low * 1000:.0f} mm")
+        low = None if plane is None else mdl.table_low(qm, side, plane, self.cfg["table_x_min_m"])   # 그리퍼 · 손목 · 팔꿈치 겉면
+        if low is not None and low * 1000 < float(P["tip_clear_mm"]):
+            why.append(f"테이블 {low * 1000:.0f} mm")
         ag = mdl.arm_clear(qm)                                  # 양팔 겉면 사이 (구 묶음 — 실제보다 작게만 나옴)
         if ag < float(self.cfg["arm_clear_m"]):
             why.append(f"다른 팔 {max(ag, 0.0) * 100:.1f} cm")
-        back = min(min(float(p[0]) for p in self._arm_pts(qm, side)), float(env[:, 0].min()))
+        back = mdl.arm_back(qm, side)                          # 팔 겉면 가장 뒤
         if back < float(self.cfg["back_limit_m"]):
-            why.append(f"뒤로 {back * 100:.0f} cm")
+            why.append(f"뒤로 {back * 100:.1f} cm")
         return why
 
     # ---------- 세션 ----------
@@ -325,6 +325,13 @@ class XRTeleop:
                 self.stop_last[side] = ""
                 self.used.add(side)
                 self.hands[side] = {"state": "따라감", "reason": "", "level": "ok"}
+            moved = [s for s in pc.SIDES if np.any(np.abs(cand[mdl.idx[s]] - qm_now[mdl.idx[s]]) > 1e-9)]
+            bad = self._path_why(qm_now, cand, moved) if moved else []
+            if bad:                                    # 끝 자세는 괜찮아도 가는 길 (직선) 중간이 걸림 — 움직인 손 모두 이번 명령 버림
+                cand = qm_now.copy()
+                for side in moved:
+                    self.hands[side] = {"state": "멈춤", "reason": "가는 길: " + " · ".join(bad), "level": "stop"}
+                    self._note_stop(side, ["가는 길 " + w for w in bad], events, self.hands[side]["reason"])
             tok = self.tok
         for e in events:
             print(f"[pick] VR {e}", flush=True)

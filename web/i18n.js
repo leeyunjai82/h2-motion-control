@@ -468,7 +468,7 @@
     "트리거를 끝까지 당겼을 때 (0 = 완전 벌림 · 100 = 완전 닫힘)": "With the trigger fully pulled (0 = fully open · 100 = fully closed)",
     "로봇 손 = 사람 손 + 이 값 [앞 · 바깥 · 위]": "Robot hand = human hand + this [forward · outward · up]",
     "양팔 (팔꿈치 · 손목 · 그리퍼) 겉면 사이가 이보다 가까우면 그 손 멈춤": "If the surfaces of the two arms (elbow · wrist · gripper) get closer than this, that hand stops",
-    "팔 · 그리퍼가 pelvis 기준 이보다 뒤로 가면 그 손 멈춤 (로봇 뒤 공간)": "If an arm · gripper goes behind this (pelvis frame), that hand stops (space behind the robot)",
+    "팔 · 그리퍼 겉면이 pelvis 기준 이보다 뒤로 가면 그 손 멈춤 (로봇 뒤 공간)": "If the surface of an arm · gripper goes behind this (pelvis frame), that hand stops (space behind the robot)",
     "테이블을 쟀을 때만 씀 — 이보다 앞에 있는 그리퍼만 테이블 높이 검사 (몸 옆으로 내린 손은 검사 안 함)": "Used only when the table is measured — only grippers in front of this get the table height check (hands lowered beside the body are not checked)",
     "VR 설정 ▸": "VR settings ▸",
     "① VR 연결": "① VR connection",
