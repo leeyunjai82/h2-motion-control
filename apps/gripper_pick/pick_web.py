@@ -29,6 +29,7 @@ import re
 import sys
 import threading
 import time
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -1178,6 +1179,37 @@ def make_app(r: Runner):
         r._jsonl({"rec_delete": {"name": name, "ep": ep}})
         return {"ok": True}
 
+    @app.post("/api/cams/reopen")
+    def api_cams_reopen():
+        """손목 카메라 다시 연결 — 안 들어오는 카메라는 런처 (root) 가 그 USB 장치만 다시 인식 (뽑았다 꽂기와 같음) 한 뒤 다시 엶."""
+        if not r.wrist:
+            raise HTTPException(409, "손목 카메라 없음")
+        if r.rec.active:
+            raise HTTPException(409, "녹화 중에는 못 함 — [■ 끝] 뒤에")
+        bad = list(r.wrist.problems())
+        target = bad or r.wrist.names()
+        usb = {}
+        for n in bad:
+            dev = (getattr(r.wrist, "cfg", {}) or {}).get(n)
+            if dev is None or r.sim:
+                continue
+            try:
+                req = urllib.request.Request(ports.url("launcher", "/usb/reset"), data=json.dumps({"dev": dev}).encode(),
+                                             headers={"Content-Type": "application/json"}, method="POST")
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    usb[n] = json.loads(resp.read()).get("usb", "ok")
+                r.say(f"{n}: USB 다시 인식 ({usb[n]})")
+            except Exception as e:  # noqa: BLE001 — 런처 없이 띄운 잡기 웹이면 다시 열기만
+                usb[n] = f"못 함 ({e})"
+                r.say(f"{n}: USB 다시 인식 못 함 ({e}) — 다시 열기만")
+        if any(isinstance(v, str) and not v.startswith("못 함") for v in usb.values()):
+            time.sleep(3.0)                                    # 장치가 다시 잡힐 때까지
+        res = r.wrist.reopen(target)
+        prob = r.wrist.problems()
+        r.say("카메라 다시 연결: " + ", ".join(f"{k} {'됨' if v else '안 됨'}" for k, v in res.items())
+              + (f" — 안 되면 USB 를 뽑았다 다시 꽂으세요" if prob else ""))
+        return {"result": res, "usb": usb, "problems": prob}
+
     @app.post("/api/table/clear")
     def api_table_clear():
         with r.lk:
@@ -1275,6 +1307,7 @@ def make_app(r: Runner):
                   "cam_fps": {"body": r.cam.meter.fps() if hasattr(r.cam, "meter") else None,
                               **({n: r.wrist.fps(n) for n in r.wrist.names()} if r.wrist and hasattr(r.wrist, "fps") else {})},
                   "cam_pitch_err": r.cam_pitch.err if r.cam_pitch else None,
+                  "cam_problems": r.wrist.problems() if r.wrist and hasattr(r.wrist, "problems") else {},
                   "cam_pitch_lim": [CAM_PITCH_OK, CAM_PITCH_MAX],
                   "policy": {"loaded": r.pol.info(), **r.pol.state,
                              "check": r.pol.check() if r.pol.policy is not None and not r.pol.running() else [],

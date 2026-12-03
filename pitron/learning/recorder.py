@@ -77,51 +77,125 @@ def fixed_framerate(dev):
 class WristCams:
     """gripper.yaml wrist_cams {이름: 장치 경로 또는 번호} — 각 카메라를 스레드로 계속 읽어 최신 프레임만 둠.
     못 연 카메라는 빠짐 (err 에 이유). MJPEG 로 SIZES 를 차례로 시도 — 장치가 지원 안 하는 크기를 받으면 가장 가까운
-    크기(이 PC 의 USB_Camera 는 3264×2448 15 fps 일 수 있음)로 열려서, 실제로 열린 크기 · fps 를 보고 고름."""
-    def __init__(self, cfg, fps=30, size=None):
+    크기(이 PC 의 USB_Camera 는 3264×2448 15 fps 일 수 있음)로 열려서, 실제로 열린 크기 · fps 를 보고 고름.
+    다시 연결: 못 연 카메라 · 영상이 RETRY_S 넘게 끊긴 카메라는 RETRY_S 마다 다시 엶 (watch) · reopen() = 화면의 [카메라 다시 연결]."""
+    RETRY_S = 3.0
+
+    def __init__(self, cfg, fps=30, size=None, watch=True):
         self.lk = threading.Lock()
+        self.cfg = {k: v for k, v in (cfg or {}).items() if v not in (None, "")}
+        self.fps_want, self.size_want = fps, (tuple(size) if size else None)
         self.frames, self.caps, self.err, self.size, self.meter = {}, {}, {}, {}, {}
-        for name, dev in (cfg or {}).items():
-            if dev in (None, ""):
-                continue
-            cap = cv2.VideoCapture(int(dev) if str(dev).isdigit() else str(dev), cv2.CAP_V4L2)
-            if not cap.isOpened():
-                self.err[name] = f"못 엶: {dev}"
-                continue
-            chosen = None
-            for w, h in ([tuple(size)] if size else []) + [sz for sz in SIZES if not size or sz != tuple(size)]:
-                cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-                cap.set(cv2.CAP_PROP_FRAME_WIDTH, w)
-                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, h)
-                cap.set(cv2.CAP_PROP_FPS, fps)
-                gw, gh, gf = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), cap.get(cv2.CAP_PROP_FPS)
-                if (gw, gh) == (w, h) and gf >= 25:
-                    chosen = (gw, gh, gf)
-                    break
-            if chosen is None:
-                self.err[name] = f"{dev}: {SIZES} 중 25 fps 로 열리는 크기 없음 (지금 {gw}×{gh} {gf:.0f} fps)"
-                cap.release()
-                continue
-            print(f"[wrist] {name}: {chosen[0]}×{chosen[1]} {chosen[2]:.0f} fps MJPG ({dev}) — {fixed_framerate(dev)}")
+        self.gen, self.done, self.tried = {}, {}, {}
+        for name in self.cfg:
+            self._open(name)
+        if watch:
+            threading.Thread(target=self._watch, daemon=True).start()
+
+    def _open(self, name):
+        """→ 열었으면 True. 크기는 처음 열린 크기를 먼저 (다시 열어도 녹화 크기가 바뀌지 않게)."""
+        dev = self.cfg[name]
+        self.tried[name] = time.time()
+        if not str(dev).isdigit() and not os.path.exists(str(dev)):    # 장치 파일이 없음 (USB 빠짐 · 안 잡힘) — 열어 보지 않음 (로그에 경고가 쌓이지 않게)
+            self.err[name] = f"장치 없음: {dev} (USB 연결 · 케이블 확인)"
+            return False
+        cap = cv2.VideoCapture(int(dev) if str(dev).isdigit() else str(dev), cv2.CAP_V4L2)
+        if not cap.isOpened():
+            self.err[name] = f"못 엶: {dev} (USB 연결 · 케이블 확인)"
+            return False
+        first = self.size.get(name) or self.size_want
+        chosen, gw, gh, gf = None, 0, 0, 0.0
+        for w, h in ([first] if first else []) + [sz for sz in SIZES if sz != first]:
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, w)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, h)
+            cap.set(cv2.CAP_PROP_FPS, self.fps_want)
+            gw, gh, gf = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), cap.get(cv2.CAP_PROP_FPS)
+            if (gw, gh) == (w, h) and gf >= 25:
+                chosen = (gw, gh, gf)
+                break
+        if chosen is None:
+            self.err[name] = f"{dev}: {SIZES} 중 25 fps 로 열리는 크기 없음 (지금 {gw}×{gh} {gf:.0f} fps)"
+            cap.release()
+            return False
+        print(f"[wrist] {name}: {chosen[0]}×{chosen[1]} {chosen[2]:.0f} fps MJPG ({dev}) — {fixed_framerate(dev)}", flush=True)
+        done = threading.Event()
+        with self.lk:
+            g = self.gen.get(name, 0) + 1
+            self.gen[name], self.done[name] = g, done
             self.caps[name] = cap
             self.size[name] = (chosen[0], chosen[1])
-            self.meter[name] = FpsMeter()
-            threading.Thread(target=self._loop, args=(name, cap), daemon=True).start()
+            self.meter.setdefault(name, FpsMeter())
+            self.frames.pop(name, None)
+            self.err.pop(name, None)
+        threading.Thread(target=self._loop, args=(name, cap, g, done), daemon=True).start()
+        return True
 
-    def _loop(self, name, cap):
+    def _close(self, name):
+        with self.lk:
+            self.gen[name] = self.gen.get(name, 0) + 1          # 읽기 스레드가 보고 빠져나가며 장치를 놓음
+            self.caps.pop(name, None)
+            self.frames.pop(name, None)
+            done = self.done.get(name)
+        if done is not None and not done.wait(2.0):
+            print(f"[wrist] {name}: 읽기 스레드가 2 초 안에 안 끝남 (장치가 응답 없음) — 그래도 다시 엶", flush=True)
+
+    def reopen(self, names=None):
+        """카메라 다시 연결 (화면 버튼). → {이름: 됐는지}"""
+        out = {}
+        for name in (names or list(self.cfg)):
+            if name in self.cfg:
+                self._close(name)
+                out[name] = self._open(name)
+                if not out[name]:
+                    print(f"[wrist] {name}: 다시 연결 실패 — {self.err.get(name)}", flush=True)
+        return out
+
+    def _watch(self):
         while True:
-            ok, img = cap.read()
-            if ok:
-                now = time.time()
+            time.sleep(self.RETRY_S)
+            now = time.time()
+            for name in list(self.cfg):
                 with self.lk:
-                    self.frames[name] = (img, now)
-                self.meter[name].tick(now)
-            else:
-                self.err[name] = "읽기 실패"
-                time.sleep(0.2)
+                    is_open = name in self.caps
+                    f = self.frames.get(name)
+                if not is_open:
+                    if now - self.tried.get(name, 0.0) >= self.RETRY_S:
+                        before = self.err.get(name)
+                        if self._open(name):
+                            print(f"[wrist] {name}: 다시 연결됨", flush=True)
+                        elif self.err.get(name) != before:
+                            print(f"[wrist] {name}: {self.err.get(name)}", flush=True)
+                elif (f is None and now - self.tried.get(name, now) > self.RETRY_S) or (f is not None and now - f[1] > self.RETRY_S):
+                    print(f"[wrist] {name}: 영상이 {self.RETRY_S:.0f} 초 넘게 안 들어옴 — 다시 엶", flush=True)
+                    self.reopen([name])
+
+    def _loop(self, name, cap, g, done):
+        try:
+            while self.gen.get(name) == g:
+                ok, img = cap.read()
+                if self.gen.get(name) != g:
+                    break
+                if ok:
+                    now = time.time()
+                    with self.lk:
+                        self.frames[name] = (img, now)
+                    self.meter[name].tick(now)
+                else:
+                    self.err[name] = "읽기 실패"
+                    time.sleep(0.2)
+        finally:
+            cap.release()
+            done.set()
 
     def names(self):
-        return sorted(self.caps)
+        with self.lk:
+            return sorted(self.caps)
+
+    def problems(self):
+        """설정에는 있는데 안 들어오는 카메라 → {이름: 이유} (화면 표시용)."""
+        with self.lk:
+            return {n: self.err.get(n) or "연결 중" for n in self.cfg if n not in self.caps}
 
     def frame(self, name):
         with self.lk:
@@ -141,6 +215,12 @@ class FakeWristCams:
 
     def names(self):
         return list(self._names)
+
+    def problems(self):
+        return {}
+
+    def reopen(self, names=None):
+        return {n: True for n in (names or self._names)}
 
     def frame(self, name):
         self.n += 1

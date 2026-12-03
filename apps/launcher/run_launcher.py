@@ -1366,6 +1366,44 @@ def vr_settings_set(body: dict):
     return v.describe()
 
 
+# 손목 카메라 USB 다시 인식 (잡기 웹 [카메라 다시 연결]) — 뽑았다 꽂기와 같음 (sysfs authorized 0 → 1, root).
+#   gripper.yaml wrist_cams 에 적힌 장치만 · 그 USB 장치 하나만. 카메라 전원까지 끊지는 않음 (멈춘 카메라가 이걸로도 안 살면 직접 뽑았다 꽂기)
+def _usb_dir_of(dev):
+    real = os.path.realpath(dev)
+    b = os.path.basename(real)
+    if re.match(r"^video\d+$", b) and os.path.exists(f"/sys/class/video4linux/{b}/device"):
+        return os.path.dirname(os.path.realpath(f"/sys/class/video4linux/{b}/device"))      # .../3-2/3-2:1.0 → .../3-2
+    m = re.search(r"pci-([0-9a-f:.]+)-usb-\d+:([\d.]+):\d+\.\d+", os.path.basename(dev))    # 장치가 사라졌을 때: by-path 이름의 포트로
+    if not m:
+        return None
+    import glob as _glob
+    c = [d for d in _glob.glob(f"/sys/bus/pci/devices/{m.group(1)}/usb*/*-{m.group(2)}") if os.path.isfile(os.path.join(d, "authorized"))]
+    return c[0] if len(c) == 1 else None
+
+
+@app.post("/usb/reset")
+def usb_reset(body: dict):
+    import yaml
+    dev = str(body.get("dev") or "")
+    with open(os.path.join(ROOT, "apps", "gripper_pick", "gripper.yaml"), encoding="utf-8") as f:
+        cams = {str(v) for v in ((yaml.safe_load(f) or {}).get("wrist_cams") or {}).values() if v}
+    if dev not in cams:
+        raise HTTPException(400, f"gripper.yaml wrist_cams 에 없는 장치: {dev}")
+    d = _usb_dir_of(dev)
+    if not d or not re.match(r"^\d+-[\d.]+$", os.path.basename(d)) or not os.path.isfile(os.path.join(d, "authorized")):
+        raise HTTPException(409, f"USB 장치를 못 찾음 ({dev}) — 직접 뽑았다 다시 꽂으세요")
+    if USER_PW is None:
+        raise HTTPException(409, "런처가 sudo 로 실행되지 않음 — USB 다시 인식 못 함")
+    auth = os.path.join(d, "authorized")
+    with open(auth, "w") as f:
+        f.write("0")
+    time.sleep(1.0)
+    with open(auth, "w") as f:
+        f.write("1")
+    print(f"[launcher] USB 다시 인식: {os.path.basename(d)} ({dev})", flush=True)
+    return {"ok": True, "usb": os.path.basename(d)}
+
+
 # 실기 전 점검 (추론 화면) — tools/check_policy_safety.py · tools/eval_policy_offline.py 를 사용자 권한으로
 TOOLS = {"safety": ("안전 점검", "check_policy_safety.py"), "eval": ("오프라인 평가", "eval_policy_offline.py")}
 
@@ -1693,7 +1731,7 @@ button.big{padding:16px 10px;font-size:15px}
   <section class="content" id="content">
     <!-- 설정: 로봇 기본 (FSM) · VR 설정 · 실행 로그 · 환경 -->
     <div class="view" id="v-settings">
-      <div class="vh"><h2>설정</h2><span class="d">로봇 자세 (FSM) · 모터 번호 확인 · VR 설정 · 실행 상태 · 환경 — 실기 수집 · 추론은 FSM @@RUN@@ 에서 (일어서기 @@STAND_SEQ@@)</span></div>
+      <div class="vh"><h2>설정</h2><span class="d">로봇 자세 (FSM) · VR 설정 · 실행 상태 · 환경 — 실기 수집 · 추론은 FSM @@RUN@@ 에서 (일어서기 @@STAND_SEQ@@)</span></div>
       <div class="grid2">
         <div class="card"><div class="h"><span>로봇 자세 (FSM)</span><span>로봇을 보면서 한 단계씩</span></div><div class="b">
           <div class="fsmnow unk" id="fsmnow"><span class="k">현재 FSM</span><span class="v" id="fsm-v">확인 중</span><span class="n" id="fsm-n"></span></div>
@@ -1708,10 +1746,6 @@ button.big{padding:16px 10px;font-size:15px}
           <div id="vr-body" class="vrf"><div class="note">불러오는 중 …</div></div>
           <div class="row"><button class="sm" onclick="vrReset()">기본값으로</button><button class="go sm" onclick="vrSave()">저장</button></div>
           <div class="note">Quest 연결 · 다시 연결은 데이터 수집 화면의 [VR 연결] 카드에서 (연결 프로그램은 수집 화면이 띄움)</div>
-        </div></div>
-        <div class="card span2"><div class="h"><span>모터 번호 확인</span><span>robot.yaml 관절 맵 ↔ 실제 로봇 — 슬롯별 확인 · 기록</span></div><div class="b">
-          <div id="chk-b"></div><div class="chkframe" id="chk-fr"></div>
-          <div class="note">읽기 전용 (손으로 관절을 움직여 어느 슬롯이 변하는지) · 명령 이동 (팔 · 허리 ±5°, 최대 ±15°) · 결과는 robots/h2/joint_check_*.json · 시뮬레이터가 떠 있으면 화면만 (가짜 로봇)</div>
         </div></div>
         <div class="card"><div class="h"><span>실행 중</span><span id="job-mode"></span></div>
           <div class="b"><div class="state" id="rb-s">정지됨</div><pre id="rb-log" style="max-height:30vh"></pre></div></div>
@@ -1736,7 +1770,7 @@ button.big{padding:16px 10px;font-size:15px}
         <div class="fcr">
           <div class="fsec">② 시작</div>
           <div class="grow" id="sim-b"></div>
-          <div class="fh">모터 번호 확인은 설정 화면에서 · 실기는 3D 화면과 실제 팔을 같이 보면서</div>
+          <div class="fh">실기는 3D 화면과 실제 팔을 같이 보면서 · 모터 번호 확인은 시뮬레이터 화면 위쪽 [모터 번호 확인 →]</div>
         </div></div>
       <div class="fc" id="fc-collect">
         <div class="fcl">
@@ -1893,7 +1927,7 @@ async function fsm(t){const standing=FSM.standing.includes(ST&&ST.fsm.cur);
 async function fsmCancel(){try{await post('/fsm_cancel');}catch(e){}poll();}
 
 // ---------- 설정: 모터 번호 확인 ----------
-function renderCheck(){if(!MENU||!ST)return;
+function renderCheck(){if(!MENU||!ST||!$('chk-b'))return;   // 모터 번호 확인은 시뮬레이터 (모션 에디터) 위쪽 링크로 — 설정 카드는 뺌
   const run=running(),on=(run==='editor_real'||run==='editor_virtual')&&!ST.job.prep,fr=$('chk-fr'),t=MENU.check;
   if(on){const url=embedUrl(t);
     setHTML('chk-b',`<div class="row"><div class="state on" style="flex:3">${run==='editor_real'?'실기 — 모터 번호 확인 화면':'가상 (시뮬레이터) — 화면만, 가짜 로봇'}</div>`+

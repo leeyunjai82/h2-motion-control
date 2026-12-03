@@ -449,6 +449,11 @@
 
   // ---------- 문장 전체가 같을 때만 (화면 글자 그대로 — 짧은 말이 다른 문장 속에서 바뀌지 않게) ----------
   const EXACT = {
+    "실기는 3D 화면과 실제 팔을 같이 보면서 · 모터 번호 확인은 시뮬레이터 화면 위쪽 [모터 번호 확인 →]": "In real mode, watch the 3D view and the real arms together · motor ID check: [Motor ID check →] at the top of the simulator",
+    "로봇 자세 (FSM) · VR 설정 · 실행 상태 · 환경 (모터 번호 확인은 시뮬레이터 화면 위쪽 링크)": "Robot posture (FSM) · VR settings · run status · environment (motor ID check: link at the top of the simulator)",
+    "↻ 카메라 다시 연결": "↻ Reconnect cameras",
+    "다시 연결 중…": "Reconnecting…",
+    "안 들어오는 손목 카메라를 다시 연결 (USB 다시 인식 → 다시 엶). 녹화 중에는 못 함": "Reconnect wrist cameras that are not streaming (USB re-enumerate → reopen). Not while recording",
     // ===== 사용성 (점검 · 배치 · VR 설정 묶음) =====
     "그리퍼 벌림": "Gripper open",
     "그리퍼 닫힘": "Gripper close",
