@@ -27,7 +27,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
 V = pc.CFG.get("xr_view") or {}
-_need = ("table_z_m", "table_x_min_m", "arm_gap_m", "back_limit_m", "timeout_s", "dex1_view")
+_need = ("table_z_m", "table_x_min_m", "arm_clear_m", "back_limit_m", "timeout_s", "dex1_view")
 _miss = [k for k in _need if k not in V]
 if _miss:
     sys.exit(f"[xr_view] gripper.yaml xr_view: 에 {_miss} 없음 — 기본값으로 대신하지 않음")
@@ -85,9 +85,7 @@ class Viewer:
         return pts
 
     def arm_gap(self, qm):
-        a = self.arm_pts(qm, "left")[1:]
-        b = self.arm_pts(qm, "right")[1:]
-        return min(float(np.linalg.norm(x - y)) for x in a for y in b)
+        return self.mdl.arm_clear(qm)          # 양팔 겉면 사이 (실기와 같은 검사)
 
     def check(self, qm, side):
         """→ (이유 목록, 값 dict). 이유가 있으면 그 자세는 쓰지 않음."""
@@ -102,11 +100,11 @@ class Viewer:
         if back < float(V["back_limit_m"]):
             why.append(f"뒤로 {back * 100:.0f} cm (한계 {float(V['back_limit_m']) * 100:.0f})")
         if g is not None and g < float(V["body_clear_m"]):
-            why.append(f"몸통 {g * 100:.0f} cm (최소 {float(V['body_clear_m']) * 100:.0f})")
+            why.append(f"몸통 {g * 100:.1f} cm (최소 {float(V['body_clear_m']) * 100:.0f})")
         if low is not None and low * 1000 < float(P["tip_clear_mm"]):
             why.append(f"테이블 {low * 1000:.0f} mm (최소 {float(P['tip_clear_mm']):.0f})")
-        if ag < float(V["arm_gap_m"]):
-            why.append(f"다른 팔 {ag * 100:.0f} cm (최소 {float(V['arm_gap_m']) * 100:.0f})")
+        if ag < float(V["arm_clear_m"]):
+            why.append(f"다른 팔 {max(ag, 0.0) * 100:.1f} cm (최소 {float(V['arm_clear_m']) * 100:.0f})")
         return why, {"body_gap_cm": None if g is None else round(g * 100, 1), "table_mm": None if low is None else round(low * 1000),
                      "arm_gap_cm": round(ag * 100, 1), "back_cm": round(back * 100, 1)}
 

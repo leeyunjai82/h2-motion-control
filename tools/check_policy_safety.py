@@ -219,7 +219,7 @@ def main():
     why = run(3)
     result("7 테이블 아래 → 멈춤", "테이블" in why, why)
     # 8 몸통 · 양팔 · 뒤 한계 — 기준을 일부러 크게 (준비 자세에서도 걸리게)
-    for label, over, key in (("양팔 사이", {"arm_gap_m": 5.0}, "양팔 사이"), ("뒤 한계", {"back_limit_m": 5.0}, "뒤로")):
+    for label, over, key in (("양팔 사이", {"arm_clear_m": 5.0}, "양팔 사이"), ("뒤 한계", {"back_limit_m": 5.0}, "뒤로")):
         only("body")
         pol.vr_settings.get = lambda over=over: {**vr_real(), **over}
         R.policy.act = lambda *x, **k: (st16.copy(), 1.0)

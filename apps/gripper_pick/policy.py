@@ -332,7 +332,7 @@ class PolicyRunner:
         return out
 
     def body_check(self, qm, cfg):
-        """지령 자세 → 문제 (몸통 · 다른 팔 · 뒤 한계) 또는 "". 값은 VR 조작과 같음 (VR 설정 body_clear_m · arm_gap_m · back_limit_m)."""
+        """지령 자세 → 문제 (몸통 · 다른 팔 · 뒤 한계) 또는 "". 값은 VR 조작과 같음 (VR 설정 body_clear_m · arm_clear_m · back_limit_m)."""
         mdl = self.mdl
         pts = {}
         pin.forwardKinematics(mdl.m, mdl.d, qm)
@@ -342,13 +342,13 @@ class PolicyRunner:
         for side in self.pc.SIDES:
             g = mdl.body_gap_surface(qm, side)
             if g is not None and g < float(cfg.get("body_clear_m", self.pc.P["body_clear_m"])):
-                return f"{side} 몸통 {g * 100:.0f} cm"
+                return f"{side} 몸통 {g * 100:.1f} cm"
             back = min(float(p[0]) for p in pts[side])
             if back < float(cfg["back_limit_m"]):
                 return f"{side} 뒤로 {back * 100:.0f} cm"
-        ag = min(float(np.linalg.norm(x - y)) for x in pts["left"] for y in pts["right"])
-        if ag < float(cfg["arm_gap_m"]):
-            return f"양팔 사이 {ag * 100:.0f} cm"
+        ag = mdl.arm_clear(qm)                                    # 양팔 겉면 사이 (구 묶음)
+        if ag < float(cfg["arm_clear_m"]):
+            return f"양팔 사이 {max(ag, 0.0) * 100:.1f} cm"
         return ""
 
     @staticmethod
@@ -372,7 +372,7 @@ class PolicyRunner:
                 self.user_stop = False
             self.repeat = bool(repeat)
             vr = vr_settings.get()
-            self.cfg.update(arm_gap_m=vr["arm_gap_m"], back_limit_m=vr["back_limit_m"], body_clear_m=vr["body_clear_m"])
+            self.cfg.update(arm_clear_m=vr["arm_clear_m"], back_limit_m=vr["back_limit_m"], body_clear_m=vr["body_clear_m"])
             self.stop_evt.clear()
             self.state = {"running": True, "step": 0, "infer_ms": None, "why_end": "", "phase": "정책", "wait_s": 0.0,
                           "run_no": run_no, "repeat": self.repeat}

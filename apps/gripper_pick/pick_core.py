@@ -95,7 +95,8 @@ SURF_LINKS = ("elbow", "wrist_roll", "wrist_pitch", "wrist_yaw")
 HAND_MOUNT_X = 0.0577
 
 
-def _stl_vertices(path):
+def _stl_triangles(path):
+    """STL (이진 · 글자) → 삼각형 (n, 3, 3) [파일 단위 그대로]."""
     import struct
     with open(path, "rb") as f:
         b = f.read()
@@ -106,9 +107,13 @@ def _stl_vertices(path):
     else:
         v = np.array([[float(x) for x in ln.split()[1:4]] for ln in b.decode("ascii", "replace").splitlines()
                       if ln.strip().startswith("vertex")], dtype=np.float32)
-    if len(v) == 0:
-        sys.exit(f"[pick] 메시 정점 없음: {path}")
-    return np.unique(v, axis=0).astype(float)
+    if len(v) == 0 or len(v) % 3:
+        sys.exit(f"[pick] 메시를 못 읽음: {path}")
+    return v.reshape(-1, 3, 3).astype(float)
+
+
+def _stl_vertices(path):
+    return np.unique(_stl_triangles(path).reshape(-1, 3), axis=0)
 
 
 def _adapter_points():
@@ -215,6 +220,97 @@ def _front_map():
 
 FRONT = _front_map()
 
+# 양팔 사이 검사 (VR · 정책) — 팔 겉면을 작은 구 묶음으로 덮고 (구 반지름 = 그 칸 겉면 점을 다 덮는 크기, 최대 약 2.7 cm),
+#   왼팔 구 ↔ 오른팔 구 사이 최소 (거리 − 두 반지름) = 겉면 사이 거리의 아래 값 (실제보다 작게만 나옴 → 일찍 멈추는 쪽).
+#   덮는 것: 팔꿈치 · 손목 roll · pitch 메시, 손목 yaw 메시 (손 장착면 뒤), Dex1 어댑터, Dex1 몸체 · 손가락 (닫힘 ~ 최대 벌림 사이 여러 위치),
+#   그리퍼 겉 상자 (ENVELOPE). 어깨 · 위팔은 안 봄 (양팔이 거기서 만나지 않음). 케이블 · 덮개는 메시에 없음 (여유는 arm_clear_m)
+SPHERE_CELL, SAMPLE_STEP = 0.025, 0.006
+LINK_FAR = 0.15         # 링크를 감싸는 구끼리 이보다 멀면 자세히 안 봄 (그 값을 그대로 씀 — 기준 최대 0.10 보다 큼)
+
+
+def _sample_tris(tri, step=SAMPLE_STEP):
+    """삼각형 겉면 → 점 (변 길이 step 넘는 삼각형은 안쪽을 step 간격으로 채움)."""
+    out = [tri.reshape(-1, 3)]
+    e = np.max(np.linalg.norm(tri[:, [1, 2, 2]] - tri[:, [0, 0, 1]], axis=2), axis=1)
+    ns = (e / step).astype(int) + 1
+    for n in np.unique(ns[e > step]):                  # 같은 칸 수끼리 한 번에
+        t = tri[(e > step) & (ns == n)]
+        a, b = np.meshgrid(np.linspace(0, 1, n), np.linspace(0, 1, n))
+        k = (a + b) <= 1 + 1e-9
+        a, b = a[k], b[k]
+        out.append((t[:, None, 0] + a[None, :, None] * (t[:, None, 1] - t[:, None, 0])
+                    + b[None, :, None] * (t[:, None, 2] - t[:, None, 0])).reshape(-1, 3))
+    return np.vstack(out)
+
+
+def _box_tris(lo, hi):
+    """축 정렬 상자 겉면 → 삼각형 12."""
+    c = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+    f = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    return np.array([[c[a], c[b], c[d]] for a, b, cc, d in f] + [[c[b], c[cc], c[d]] for a, b, cc, d in f])
+
+
+def _to_spheres(pts):
+    k = np.floor(pts / SPHERE_CELL).astype(np.int64)
+    _, inv = np.unique(k, axis=0, return_inverse=True)
+    inv = inv.ravel()
+    n = int(inv.max()) + 1
+    cnt = np.bincount(inv, minlength=n).astype(float)
+    C = np.stack([np.bincount(inv, weights=pts[:, j], minlength=n) for j in range(3)], axis=1) / cnt[:, None]
+    R = np.zeros(n)
+    np.maximum.at(R, inv, np.linalg.norm(pts - C[inv], axis=1))
+    return C, R + 1e-4
+
+
+def _gripper_tris():
+    """Dex1 (몸체 + 손가락 여러 벌림) + 그리퍼 겉 상자 — 손목 wrist_yaw 기준 삼각형."""
+    import xml.etree.ElementTree as ET
+    dv = (CFG.get("xr_view") or {}).get("dex1_view") or {}
+    tris = []
+    for lo_hi in ((ENVELOPE[:8].min(0), ENVELOPE[:8].max(0)), (ENVELOPE[8:].min(0), ENVELOPE[8:].max(0))):
+        tris.append(_box_tris(lo_hi[0] + TCP_OFF, lo_hi[1] + TCP_OFF))
+    urdf = os.path.join(robot_env.REPO_ROOT, str(dv.get("urdf", "")))
+    if not dv.get("urdf") or not os.path.isfile(urdf):
+        sys.exit(f"[pick] Dex1 URDF 없음 ({urdf}) — 양팔 사이 검사에 씀")
+    Rm = pin.rpy.rpyToMatrix(*[math.radians(float(v)) for v in dv["mount_rpy_deg"]])
+    tm = np.array([float(TCP_OFF[0]) - float(dv["origin_to_tcp_m"]), 0.0, 0.0])
+    root = ET.parse(urdf).getroot()
+    mesh = {l.get("name"): l.find("visual/geometry/mesh").get("filename") for l in root.findall("link")
+            if l.find("visual/geometry/mesh") is not None}
+    joints = [j for j in root.findall("joint") if j.find("child").get("link") in mesh]
+    base = next(iter(set(mesh) - {j.find("child").get("link") for j in root.findall("joint")}))
+    d = os.path.dirname(urdf)
+    tris.append(_stl_triangles(os.path.join(d, mesh[base])) @ Rm.T + tm)
+    for j in joints:
+        c = j.find("child").get("link")
+        if j.get("type") != "prismatic":
+            continue                                  # 카메라 링크 등 (이 로봇에서 안 씀 — SOURCE.md)
+        xyz = np.array([float(v) for v in j.find("origin").get("xyz").split()])
+        ax = np.array([float(v) for v in j.find("axis").get("xyz").split()])
+        up = float(j.find("limit").get("upper"))
+        t = _stl_triangles(os.path.join(d, mesh[c]))
+        for q in np.linspace(0.0, up, 5):            # 닫힘 ~ 최대 벌림 사이 (손가락이 지나는 자리 전부)
+            tris.append((t + xyz + ax * q) @ Rm.T + tm)
+    return np.vstack(tris)
+
+
+def _arm_spheres():
+    out = {}
+    grip = _sample_tris(_gripper_tris())
+    for s in SIDES:
+        out[s] = {}
+        for ln in SURF_LINKS:
+            pts = _sample_tris(_stl_triangles(os.path.join(robot_env.MESH_DIR, f"{s}_{ln}_link.stl")))
+            if ln == "wrist_yaw":
+                pts = np.vstack([pts[pts[:, 0] < HAND_MOUNT_X], SURF[s]["wrist_yaw"][SURF[s]["wrist_yaw"][:, 0] >= HAND_MOUNT_X - 0.02], grip])
+            C, R = _to_spheres(pts)
+            bc = C.mean(0)
+            out[s][ln] = (C, R, bc, float(np.max(np.linalg.norm(C - bc, axis=1) + R)))
+    return out
+
+
+ARM_SPH = _arm_spheres()
+
 
 # ---------------- 그리퍼 q ↔ mm ----------------
 def gap_mm(q):
@@ -300,6 +396,25 @@ class Model:
         front[ok] = FRONT[iy[ok], iz[ok]]
         sel = np.isfinite(front)
         return float(np.min(p[sel, 0] - front[sel])) if sel.any() else None
+
+    def arm_clear(self, qm):
+        """VR · 정책용: 왼팔 ↔ 오른팔 겉면 사이 거리의 아래 값 [m] (구 묶음 ARM_SPH). 겹치면 음수."""
+        pin.forwardKinematics(self.m, self.d, qm)
+        L, R = [], []
+        for s, acc in (("left", L), ("right", R)):
+            for ln, (C, r, bc, br) in ARM_SPH[s].items():
+                M = self.d.oMi[self.jid[s][ln]]
+                acc.append((C @ M.rotation.T + M.translation, r, M.act(bc), br))
+        best = np.inf
+        for Ca, ra, ba, bra in L:
+            for Cb, rb, bb, brb in R:
+                far = float(np.linalg.norm(ba - bb)) - bra - brb
+                if far > LINK_FAR:
+                    best = min(best, far)
+                    continue
+                g = float((np.linalg.norm(Ca[:, None, :] - Cb[None, :, :], axis=2) - ra[:, None] - rb[None, :]).min())
+                best = min(best, g)
+        return best
 
     def lowest(self, qm, side):
         """그리퍼 겉 점 중 가장 낮은 z (pelvis)."""
