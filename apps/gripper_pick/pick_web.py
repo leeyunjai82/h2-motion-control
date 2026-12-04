@@ -1385,7 +1385,7 @@ RPY <input id="r" type="number" step="5"><input id="p" type="number" step="5"><i
 그리퍼 (선택한 손): <button id="gopen">벌림</button><button id="gclose">닫힘</button>
 </fieldset>
 <fieldset><legend>VR 조작 (Quest · xr_teleoperate) — <a href="/collect" style="color:#8cf">수집 화면 ↗</a></legend>
-관절 속도 <select id="xrvel" style="background:#222;color:#eee"><option value="0.2">0.2</option><option value="0.3" selected>0.3</option><option value="0.5">0.5</option></select> rad/s
+관절 속도 <select id="xrvel" style="background:#222;color:#eee"><option value="0.2">0.2</option><option value="0.3" selected>0.3</option><option value="0.5">0.5</option><option value="0.7">0.7</option><option value="1.0">1.0</option></select> rad/s
 <label><input type="checkbox" id="xrnotable">테이블 검사 끔 (테이블 없이 시험)</label><br>
 <button id="xrstart">VR 시작</button><button id="xrstop" disabled>VR 끝</button>
 <div id="xrst" style="font-size:13px">꺼짐</div>

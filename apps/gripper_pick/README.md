@@ -141,7 +141,7 @@ adb reverse tcp:8012 tcp:8012                               # Quest: https://loc
 - Quest 화면: 머리 카메라 + 아래 양쪽 손목 카메라 (잡기 웹 영상), 위에 상태 (ROBOT ON / STOP: R:TABLE …)
 - 그립(중지) 누른 손만 팔이 움직임 · 뗀 손은 그 자리. 그리퍼는 트리거만 따름: 놓음 75 mm ~ 끝까지 42 mm (물건 50 mm 고정, pick.object_mm), 한 번에 지금 위치보다 8 mm 까지만 조임
 - 시작 조건: 실기 · 다른 동작 없음 · arm_server hold · 485 보드 (테이블 · 카메라 숙임은 경고만 — 테이블을 안 재면 테이블 검사 없이) · 앞 에피소드 결정
-- 손별 멈춤: 몸통 (팔꿈치 · 손목 메시 · 어댑터 · 그리퍼 겉 상자 ↔ 몸 앞면 지도 pick_core.FRONT, 가슴 카메라 거치대 구역은 pick.chest_cam_zone — xr_view.body_clear_m 3 cm) · 테이블 (잰 평면 + tip_clear_mm, x > xr_view.table_x_min_m) · 다른 팔 (양팔 겉면 구 묶음 pick_core.ARM_SPH — xr_view.arm_clear_m 2 cm) ·
+- 손별 멈춤: 몸통 (팔 겉면 ↔ 몸 겉면 실제 거리 — 몸 · 가슴 카메라 거치대 메시 거리 지도 pick_core.BODY_FIELD, xr_view.body_clear_m) · 테이블 (잰 평면 + tip_clear_mm, x > xr_view.table_x_min_m) · 다른 팔 (양팔 겉면 구 묶음 pick_core.ARM_SPH — xr_view.arm_clear_m 2 cm) ·
   뒤 (xr_view.back_limit_m) · IK 튐 (0.5 rad) → 그 손은 그 명령을 버리고 그 자리
 - 세션 끝: [VR 끝] · [정지] · 입력 1.5 초 없음 · 명령 · 실측 차이 > track_abort_deg · arm_server 거부 → 팔은 마지막 목표에서 멈춤
 - 확인: 가짜 arm_server · 가짜 xr_teleoperate (IK · Quest 입력) · 잡기 웹 --sim 으로 끝까지 (세션 전 송신 0, 데드맨, 그리퍼 유지,

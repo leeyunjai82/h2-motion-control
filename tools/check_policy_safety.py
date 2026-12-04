@@ -225,13 +225,12 @@ def main():
         R.policy.act = lambda *x, **k: (st16.copy(), 1.0)
         why = run(3)
         result(f"8 {label} → 멈춤", key in why, why)
-    only("body")                                    # 몸통 검사는 몸 앞면 지도 (pc.FRONT, 몸 앞 좌우 ±0.25 m) 칸에 든 팔 점만 봄 — 준비 자세는
-    old = (pc.FRONT, pc.FRONT_Y, pc.FRONT_Z)        #   몸 옆이라 지도를 ±5 m · 앞면 5 m 로 바꿔 검사가 이어져 있는지만 봄
-    pc.FRONT_Y, pc.FRONT_Z = (-5.0, 5.0), (-5.0, 5.0)
-    pc.FRONT = np.full((int(10 / pc.FRONT_CELL) + 1,) * 2, 5.0)
+    only("body")                                    # 몸통 검사 (몸 거리 지도 pc.BODY_FIELD) — 준비 자세는 몸에서 떨어져 있어
+    old = pc.BODY_FIELD                             #   지도 전체를 '몸에 1 m 파묻힘' 으로 바꿔 검사가 이어져 있는지만 봄
+    pc.BODY_FIELD = np.full_like(old, -1.0)
     R.policy.act = lambda *x, **k: (st16.copy(), 1.0)
     why = run(3)
-    pc.FRONT, pc.FRONT_Y, pc.FRONT_Z = old
+    pc.BODY_FIELD = old
     result("8 몸통 → 멈춤", "몸통" in why, why)
     # 9 그리퍼 조임 제한 — 손가락이 벌어져 있을 때 (q 3.0) 정책이 완전 닫힘을 내도 지금 q 보다 squeeze 만큼만
     only()

@@ -80,7 +80,7 @@ class Viewer:
     def check(self, qm, side):
         """→ (이유 목록, 값 dict). 이유가 있으면 그 자세는 쓰지 않음."""
         mdl, why = self.mdl, []
-        g = mdl.body_gap_surface(qm, side)
+        g = mdl.body_clear(qm, side)
         low = mdl.table_low(qm, side, (self.table_z, 0.0, 0.0), V["table_x_min_m"])   # 팔 겉면 중 몸 앞 이 x 부터 (실기와 같음)
         ag = self.arm_gap(qm)
         back = mdl.arm_back(qm, side)                                 # 팔 겉면 가장 뒤

@@ -336,9 +336,10 @@ class PolicyRunner:
         """지령 자세 → 문제 (몸통 · 다른 팔 · 뒤 한계) 또는 "". 값은 VR 조작과 같음 (VR 설정 body_clear_m · arm_clear_m · back_limit_m)."""
         mdl = self.mdl
         for side in self.pc.SIDES:
-            g = mdl.body_gap_surface(qm, side)
-            if g is not None and g < float(cfg.get("body_clear_m", self.pc.P["body_clear_m"])):
-                return f"{side} 몸통 {g * 100:.1f} cm"
+            g = mdl.body_clear(qm, side)                          # 팔 겉면 ↔ 몸 겉면 실제 거리 (아래 값)
+            if g < float(cfg["body_clear_m"]):
+                _, part, _ = mdl.body_clear(qm, side, detail=True)
+                return f"{side} 몸통 {g * 100:.1f} cm ({part})"
             back = mdl.arm_back(qm, side)                         # 팔 겉면 가장 뒤
             if back < float(cfg["back_limit_m"]):
                 return f"{side} 뒤로 {back * 100:.1f} cm"

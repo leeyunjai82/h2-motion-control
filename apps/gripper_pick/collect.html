@@ -204,7 +204,7 @@ input[type=file].in{width:100%}
             <button class="btn sm" id="rdybtn">준비 자세로</button>
             <button class="btn sm" id="defbtn" title="robot.yaml default_arm_deg — FSM 703 이 잡는 자세 (팔 내림). 끝낼 때 · Damp 전에">기본 자세로</button></div>
           <span class="mini">관절 속도</span>
-          <div class="row"><select class="in" id="vel"><option>0.2</option><option selected>0.3</option><option>0.5</option></select><span class="sub">rad/s</span>
+          <div class="row"><select class="in" id="vel"><option>0.2</option><option selected>0.3</option><option>0.5</option><option>0.7</option><option>1.0</option></select><span class="sub">rad/s</span>
             <label class="sw" style="margin-left:auto"><input type="checkbox" id="notable"><span class="tr"></span><span>테이블 검사 끔</span></label></div>
         </div>
         <div class="btns">
@@ -332,6 +332,7 @@ $("ds").onchange = () => { if ($("recon").checked) recSet(); else refreshDs(); }
 async function start() {
   if (busy || !st || st.xr.active || st.rec.pending) return;
   if (!$("recon").checked && !confirm("수집이 꺼져 있습니다 (녹화 안 됨). 그래도 시작할까요?")) return;
+  if (+$("vel").value > 0.5 && !confirm(`관절 속도 ${$("vel").value} rad/s — 빠름. 팔이 사람 손을 빨리 따라와 멈출 여유가 줄어듭니다.\n팔 주변을 비우고 [정지] 를 바로 누를 수 있습니까?`)) return;
   busy = true;
   try { await post("/api/xr/start", { max_vel: +$("vel").value, no_table: $("notable").checked }); }
   catch (e) { alert(e.message); } finally { busy = false; }
@@ -787,8 +788,8 @@ function renderVR() {
   if (!vrInit) {
     vrInit = true; $("vrc-disp").value = b.display;
     const v = String(VR.settings.real_max_vel.value), sel = $("vel");       // 관절 속도 기본 = 설정값
-    if (![...sel.options].some(o => o.value === v)) sel.add(new Option(v, v));
-    sel.value = v;
+    const o = [...sel.options].find(o => +o.value === +v);                    // 1 과 1.0 은 같은 값
+    if (o) sel.value = o.value; else { sel.add(new Option(v, v)); sel.value = v; }
   }
 }
 async function vrBridge(action) {
