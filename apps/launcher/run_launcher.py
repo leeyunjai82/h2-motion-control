@@ -1444,6 +1444,15 @@ def tools_stop():
     return tool.state()
 
 
+def app_version():
+    """저장소 VERSION 파일 (예: 1.0.0) — 기능을 바꿀 때 올림. 없으면 ''."""
+    try:
+        with open(os.path.join(ROOT, "VERSION"), encoding="utf-8") as f:
+            return f.read().strip()[:20]
+    except OSError:
+        return ""
+
+
 def git_version():
     """코드 버전 (설정 → 환경) — 미니 PC 가 git pull 을 받았는지 확인용."""
     def g(*a):
@@ -1452,9 +1461,9 @@ def git_version():
     try:
         head = g("log", "-1", "--format=%h|%cd|%s", "--date=format:%Y-%m-%d %H:%M")
         dirty = bool(g("status", "--porcelain", "--untracked-files=no"))
-        return {"branch": g("rev-parse", "--abbrev-ref", "HEAD"), "head": head, "dirty": dirty}
+        return {"version": app_version(), "branch": g("rev-parse", "--abbrev-ref", "HEAD"), "head": head, "dirty": dirty}
     except (OSError, subprocess.SubprocessError):
-        return {"branch": "", "head": "", "dirty": False}
+        return {"version": app_version(), "branch": "", "head": "", "dirty": False}
 
 
 # 환경 상태 (설정 화면)
@@ -1599,6 +1608,7 @@ a{color:var(--accent2)}
 .top .r{margin-left:auto;display:flex;gap:8px;align-items:center;flex:none}
 #chip-job{min-width:0;max-width:34vw;overflow:hidden;text-overflow:ellipsis}#chip-job b{overflow:hidden;text-overflow:ellipsis}
 .brand small{white-space:nowrap}
+.ver{color:var(--dim);font-size:11px;margin-left:8px;white-space:nowrap}
 .estop{font-size:10.5px;color:var(--dim);margin-right:6px;white-space:nowrap}
 @media(max-width:1500px){.estop{display:none}.brand small{display:none}}
 /* 본문 */
@@ -1714,7 +1724,7 @@ button.big{padding:16px 10px;font-size:15px}
 </style></head><body>
 <script src="/i18n.js"></script>
 <div class="top">
-  <span class="brand" id="brand" onclick="go(FIRST)">pitron<small id="brand-sub"></small></span>
+  <span class="brand" id="brand" onclick="go(FIRST)">pitron<small id="brand-sub"></small></span><span class="ver" title="버전 (설정 → 환경 에 커밋까지)">v@@VER@@</span>
   <span class="chip" id="chip-fsm" onclick="go('settings')" title="로봇 자세 (FSM) — 설정">FSM <b>-</b></span>
   <span class="chip" id="chip-job" onclick="goRunning()">실행 <b>없음</b></span>
   <span class="chip info" id="chip-ds" onclick="go('viewer')" title="데이터셋 (수집 · 올림)">데이터셋 <b>-</b></span>
@@ -1961,7 +1971,7 @@ async function vrReset(){if(!confirm('VR 설정을 모두 기본값 (gripper.yam
 async function loadEnv(){try{const e=await(await fetch('/env')).json();
   const ok=x=>x.ok?`<b class="ok">있음</b>`:`<b class="bad">없음</b>`;
   const g=e.git||{},hd=(g.head||'').split('|');
-  $('env-body').innerHTML=`<span>코드 버전</span><span><b>${esc(hd[0]||'-')}</b> ${esc(hd[1]||'')} · ${esc(g.branch||'-')}${g.dirty?' · <b class="bad">고친 파일 있음 (git pull 전 확인)</b>':''}<br><small>${esc(hd.slice(2).join('|'))}</small></span>`+
+  $('env-body').innerHTML=`<span>버전</span><span><b>v${esc(g.version||'-')}</b> · 커밋 <b>${esc(hd[0]||'-')}</b> ${esc(hd[1]||'')} · ${esc(g.branch||'-')}${g.dirty?' · <b class="bad">고친 파일 있음 (git pull 전 확인)</b>':''}<br><small>${esc(hd.slice(2).join('|'))}</small></span>`+
     `<span>로봇</span><b>${esc(e.robot)}</b><span>lerobot (수집 · 추론)</span><span>${ok(e.lerobot)} <small>${esc(e.lerobot.python)}</small></span>`+
     `<span>lerobot_train (학습)</span><span>${ok(e.lerobot_train)} <small>${esc(e.lerobot_train.python)}</small></span><span>데이터 보기</span><b>${esc(e.viewer)}</b>`+
     `<span>학습 PC (5090)</span><b>${e.trainer_url?`<a href="${esc(e.trainer_url)}" target="_blank">${esc(e.trainer_url)}</a>`:'- (config/local.yaml trainer_url)'}</b>`;}catch(e){}}
@@ -2118,6 +2128,7 @@ def _render_html(h):
           "names": {str(k): v for k, v in sorted(FSM_NAME.items())}}
     reps = [
         ("@@TITLE@@", "pitron launcher", 1),
+        ("@@VER@@", html.escape(app_version() or "?"), 1),
         ("@@STAND_SEQ@@", f"{FSM_DAMP} → {FSM_LOCK} → {FSM_RUN}", 1),
         ("@@FSM_BUTTONS@@", rows, 1),
         ("@@RUN@@", str(FSM_RUN), 1),

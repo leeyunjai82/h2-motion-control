@@ -8,6 +8,7 @@
   `ROBOT` 환경변수는 안 줘도 됩니다 (기본 `h2`, 다른 값은 거부). G1 코드는 git 이력에 있습니다.
 - **사용 가이드 (그림 · PDF) — 문서 4 개** : [**docs/guide/**](./docs/guide/README.md)
   ① [설치](./docs/guide/1_install.md) · ② [시작 · 기본 사용](./docs/guide/2_start.md) · ③ [데이터 수집](./docs/guide/3_data_collection.md) · ④ [학습 · 추론](./docs/guide/4_train_infer.md)
+- 버전 : [**VERSION**](./VERSION) (MAJOR.MINOR.PATCH — 기능이 바뀌면 올림). 런처 위쪽 막대 · 설정 → 환경 에 보임
 - 가상환경 다시 만들기 : [**REBUILD_ENV.md**](./REBUILD_ENV.md) (스냅샷 `tools/env_snapshot.sh`)
 - H2 실측·근거·확인 필요 목록 : [**robots/h2/FACTS.md**](./robots/h2/FACTS.md)
 - 카메라 거치대·등판 손잡이 (3D 출력) : [`robots/h2/cad/`](./robots/h2/cad/) — `h2_print_all.step` 에 출력 부품 전부

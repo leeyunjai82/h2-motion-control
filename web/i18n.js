@@ -493,6 +493,7 @@
     "아직 안 함 — 실기 전에 ① 안전 점검 (전부 PASS 여야 실기) · ② 오프라인 평가 (데이터셋과 얼마나 비슷한지)": "Not run yet — before the real robot: ① safety check (must be all PASS) · ② offline evaluation (how close to the dataset)",
     "모델을 먼저 고르세요": "Choose a model first",
     "코드 버전": "Code version",
+    "버전": "Version",
     "고친 파일 있음 (git pull 전 확인)": "local changes (check before git pull)",
     "데이터셋을 먼저 고르세요": "Choose a dataset first",
     "위 데이터셋 · 모델 칸에서 고르세요": "Choose from the dataset · model boxes above",
