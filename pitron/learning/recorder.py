@@ -248,6 +248,16 @@ class Recorder:
             raise ValueError("데이터셋 이름은 영문 · 숫자 · _ - 만 (1–40 자)")
         return os.path.join(self.data_dir, name)
 
+    def _set_last_ep(self, root, n):
+        """info.json last_ep 를 n 으로 (임시 파일 → 바꿔치기)."""
+        p = os.path.join(root, "info.json")
+        with open(p, encoding="utf-8") as f:
+            info = json.load(f)
+        info["last_ep"] = int(n)
+        with open(p + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(info, f, ensure_ascii=False, indent=1)
+        os.replace(p + ".tmp", p)
+
     def info(self, name):
         p = os.path.join(self.ds_dir(name), "info.json")
         if not os.path.isfile(p):
@@ -424,10 +434,15 @@ class Recorder:
                 json.dump({"format": EP_FORMAT, "fps": FPS, "cameras": self.cameras, "fit": self.fit, "task": self.task,
                            "state_names": self.state_names,
                            "created": datetime.datetime.now().isoformat(timespec="seconds")}, f, ensure_ascii=False, indent=1)
+        # 번호는 다시 쓰지 않음: 지운 에피소드 번호를 다음 녹화가 받으면 지운 것이 되살아난 것처럼 보이고 (화면 · 브라우저 캐시),
+        #   LeRobot v3 동기화도 같은 이름을 비교함 (2026-12-04 사용자 보고). info.json last_ep = 지금까지 쓴 가장 큰 번호
+        info = self.info(self.name) or {}
         ids = [int(m.group(1)) for m in (re.match(r"ep_(\d+)$", e) for e in os.listdir(ep_root)) if m]
-        ep = f"ep_{(max(ids) + 1 if ids else 1):06d}"
+        last = max(ids + [int(info.get("last_ep") or 0)])
+        ep = f"ep_{last + 1:06d}"
         d = os.path.join(ep_root, ep)
         os.makedirs(d)
+        self._set_last_ep(root, last + 1)
         arrs = {"t": np.asarray(self.buf["t"], np.float64), "state": np.stack(self.buf["state"]),
                 "action": np.stack(self.buf["action"]), "tcp": np.stack(self.buf["tcp"]),
                 "stage": np.asarray(self.buf["stage"], np.int16)}

@@ -395,7 +395,7 @@ function buildCams(ds){
 function setVideos(e){
   for(const c of Object.values(CAMV)){
     const vi=e.video[c.key];if(!vi)continue;
-    const src=`/api/video?f=${encodeURIComponent(curDs.file)}&key=${encodeURIComponent(c.key)}&c=${vi[0]}&n=${vi[1]}`;
+    const src=`/api/video?f=${encodeURIComponent(curDs.file)}&key=${encodeURIComponent(c.key)}&c=${vi[0]}&n=${vi[1]}&v=${curDs.ver||0}`;
     c.base=vi[2];
     if(c.src!==src){c.src=src;c.busy=false;c.want=null;c.v.src=src;}
   }

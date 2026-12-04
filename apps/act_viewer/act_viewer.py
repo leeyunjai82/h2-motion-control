@@ -302,6 +302,7 @@ def summarize(path):
                 out.update(kind="unknown", name=root or out["file"], err="LeRobot v3 데이터셋 · lerobot 모델 zip 이 아님")
     except Exception as e:  # noqa: BLE001
         out.update(kind="unknown", name=out["file"], err=f"{type(e).__name__}: {e}")
+    out["ver"] = int(key[1])                              # 영상 주소에 붙임 — 다시 만든 데이터셋 (같은 파일 이름) 의 예전 영상이 브라우저 캐시에 남지 않게
     with _lk:
         _cache[key] = out
     return out

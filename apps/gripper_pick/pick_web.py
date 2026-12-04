@@ -1163,7 +1163,7 @@ def make_app(r: Runner):
             b = r.rec.ep_frame(name, ep, cam, i)
         except (ValueError, FileNotFoundError, KeyError) as e:
             raise HTTPException(404, f"프레임 없음: {e}")
-        return Response(content=b, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
+        return Response(content=b, media_type="image/jpeg", headers={"Cache-Control": "no-store"})   # 지운 뒤 같은 주소 → 예전 그림이 남지 않게
 
     @app.post("/api/dataset/episode/delete")
     def api_dataset_episode_delete(body: dict):
