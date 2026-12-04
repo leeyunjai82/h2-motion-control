@@ -1,6 +1,6 @@
 # Dex1-1 그리퍼 장치 설정 (pitron/drivers/hand/gripper_config.py 가 읽음) — 잡기 · VR 값은 apps/gripper_pick/gripper.yaml
 #   외장 키트: 그리퍼 —485→ 485–USB 보드 → 미니 PC 의 dex1_1_service (-n <유선 인터페이스>) → DDS rt/dex1/{left,right}/{cmd,state}
-#   설치 · 보정: docs/guide/1_install_basic.md 1-10
+#   설치 · 보정: docs/guide/1_install.md 10 단계
 
 # 서비스는 모터 ID 0 → rt/dex1/right, ID 1 → rt/dex1/left 로 내보냄 (dex1_1_service main.cpp, 실행 출력 2026-11-05).
 # 이 로봇은 토픽 이름에 맞춰 ID 0 그리퍼를 오른손, ID 1 그리퍼를 왼손에 장착 (사용자 2026-11-05)
