@@ -84,7 +84,12 @@ class Mjpeg:
         return self.img if self.img is not None and time.time() - self.t < age else None
 
 
-STALE_S = 0.5      # Quest 값 (머리 · 손마다) 이 이 시간 동안 한 비트도 안 바뀌면 그 입력 끊김 → 그 손은 그 자리 (연결 끊김 · 컨트롤러 꺼짐)
+STALE_S = 0.5      # 손 값이 이 시간 동안 한 비트도 안 바뀌면 그 손 입력 끊김 → 그 손은 그 자리 (연결 끊김 · 컨트롤러 꺼짐)
+HEAD_STALE_S = 3.0  # 머리는 이만큼까지 봐 줌 — 손 목표는 '머리 기준' 이라 머리 값이 그대로면 마지막 머리 자리를 그대로 씀 (위험 없음).
+                    #   위험한 것은 손 값만 멈추고 머리는 움직일 때 (2026-12-03 사고) — 그건 손 STALE_S 가 잡음.
+                    #   2026-12-07 실기: 연결은 그대로인데 '머리 값 멈춤 0.5s' 로 양손이 41 번 멈춤 (고개를 멈추고 물건을 볼 때)
+REARM_AUTO_S = 3.0  # 값 멈춤 · 추적 잃음이 이 시간 안에 풀리고 위치가 튀지 않았으면 그립을 다시 안 잡아도 이어서 따라감
+                    #   (튐 · 오래 끊김 · 새 세션은 지금처럼 그립을 놓았다 다시 눌러야 함)
 JUMP_M = {"head": 0.15, "left": 0.30, "right": 0.30}   # 루프 한 번 사이 위치 변화 상한 [m] (30 Hz 에서 머리 4.5 m/s · 손 9 m/s) — 넘으면 끊김과 같이 다시 잡기
 LAT_EVERY_S = 10.0    # 지연 통계 로그 간격 [s] (VR 조작 중)
 JUMP_LATE_MAX = 3.0   # 루프가 늦으면 늦은 만큼 JUMP_M 을 늘림 — 최대 3 배 (2026-12-04 실기: 양손 동시 '끊김' 이 잦음 — 응답 지연으로 의심)
@@ -129,6 +134,29 @@ def get(url, timeout=2.0):
         return json.load(r)
 
 
+# 머리 (CAMERA_MOVE) 이벤트 받은 횟수 — 값이 같아도 받았으면 '연결 살아 있음'. televuer 는 별도 프로세스 (fork) 라
+#   그 프로세스가 만들어지기 전에 핸들러를 감쌈 (실패하면 값 변화만 봄)
+HEAD_EVT = None
+
+
+def count_head_events():
+    global HEAD_EVT
+    try:
+        from multiprocessing import Value
+        import televuer.televuer as tvm
+        cnt = Value("L", 0)
+        orig = tvm.TeleVuer.on_cam_move
+
+        async def on_cam_move(self, event, session, fps=60):
+            with cnt.get_lock():
+                cnt.value += 1
+            return await orig(self, event, session, fps)
+        tvm.TeleVuer.on_cam_move = on_cam_move
+        HEAD_EVT = cnt
+    except Exception as e:  # noqa: BLE001
+        print(f"[xr] 머리 이벤트 수를 못 셈 ({type(e).__name__}: {e}) — 값 변화로만 봄", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description="xr_teleoperate (televuer + H2_ArmIK) → 가상 뷰어 / --real 잡기 웹 (실제 팔)")
     ap.add_argument("--xr", default=os.path.expanduser("~/xr_teleoperate"), help="xr_teleoperate 저장소 경로")
@@ -162,6 +190,7 @@ def main():
         from televuer import TeleVuerWrapper
     except ImportError as e:
         sys.exit(f"[xr] televuer 를 못 불러옴 ({e}) — cd {teleop}/televuer && pip install -e .")
+    count_head_events()
 
     # 시작 자세: 가상 = 뷰어의 가상 팔 · 실제 = 잡기 웹 세션이 열릴 때 받음
     viewer_ok = True
@@ -214,7 +243,8 @@ def main():
     # Quest 값 (머리 · 왼손 · 오른손) 마다 마지막으로 바뀐 때 — 연결이 끊겨도 televuer 는 마지막 값 (그립 눌림 포함) 을 그대로 둠.
     #   2026-12-03 실기: 페이지가 다시 붙은 뒤 머리 값만 바뀌고 손 · 그립은 끊기기 전 값 → 머리 기준 손 목표가 옮겨져 팔이 올라감
     fresh = {k: {"sig": None, "t": 0.0} for k in ("head", "left", "right")}
-    armed = {"left": False, "right": False}    # 다시 잡기: 끊김 · 추적 잃음 뒤에는 그립을 한 번 놓았다 다시 눌러야 그 손이 움직임
+    armed = {"left": False, "right": False}    # 다시 잡기: 튐 · 오래 끊김 뒤에는 그립을 한 번 놓았다 다시 눌러야 그 손이 움직임
+    lost = {"left": None, "right": None}       # 그 손이 멈춘 때 · 튐이 있었는지 — 짧은 멈춤은 그립을 다시 안 잡아도 이어서 (REARM_AUTO_S)
     prev_p = {"head": None, "left": None, "right": None}   # 지난 루프의 위치 — 한 번에 튀면 (페이지 다시 붙음 · 추적 튐) 바로 멈춤
     prev_t = {"t": None}                       # 지난 루프 시각 — 루프가 늦으면 (잡기 웹 응답 지연) 그만큼 사람 손이 더 움직임
 
@@ -260,6 +290,7 @@ def main():
                     base = f"ROBOT ON {float(s['max_vel']):.2f} rad/s - hold GRIP to move"
                     sess.update(active=True, epoch=s["epoch"], vmax=a.joint_vmax or float(s["max_vel"]), base=base, msg=base)
                     armed.update(left=False, right=False)    # 새 세션: 그립을 놓은 것을 본 뒤부터 (시작 전부터 쥐고 있던 그립으로는 안 움직임)
+                    lost.update(left=None, right=None)
                     print(f"[xr] 실제 팔 세션 #{s['epoch']} 시작 — 그립을 누른 손만 움직임", flush=True)
             except Exception:  # noqa: BLE001
                 pass
@@ -270,7 +301,9 @@ def main():
             sig = np.asarray(M, dtype=float).ravel()
             if fresh[k]["sig"] is None or not np.array_equal(sig, fresh[k]["sig"]):
                 fresh[k].update(sig=sig, t=t_now)
-        ok = {k: t_now - fresh[k]["t"] <= STALE_S and pose_ok(raw[k]) for k in raw}
+        if HEAD_EVT is not None and HEAD_EVT.value != fresh["head"].get("evt"):   # 같은 값이라도 받았으면 살아 있음
+            fresh["head"].update(evt=HEAD_EVT.value, t=t_now)
+        ok = {k: t_now - fresh[k]["t"] <= (HEAD_STALE_S if k == "head" else STALE_S) and pose_ok(raw[k]) for k in raw}
         jump, moved = {}, {}
         # 루프 한 번 (1/hz 초) 에 사람이 낼 수 없는 만큼 옮겨짐 → 그 값은 안 믿음. 루프가 늦었으면 그 시간만큼 허용 (최대 3 루프 —
         #   더 길게 멈췄다면 그 사이 값이 안 바뀌어 '값 멈춤' 이 먼저 걸리거나, 끊김 뒤 다시 붙은 것이라 튐으로 봄)
@@ -293,7 +326,7 @@ def main():
                 w.append("Quest 데이터 없음")
             for k, nm in (("head", "머리"), (sd, "손")):
                 age = t_now - fresh[k]["t"]
-                if age > STALE_S:
+                if age > (HEAD_STALE_S if k == "head" else STALE_S):
                     w.append(f"{nm} 값 멈춤 {age:.1f}s")
                 if not pose_ok(raw[k]):
                     w.append(f"{nm} 추적 잃음")
@@ -303,12 +336,22 @@ def main():
 
         squeeze = {"left": float(d.left_ctrl_squeezeValue) > 0.5, "right": float(d.right_ctrl_squeezeValue) > 0.5}
         for sd in ("left", "right"):
+            nm = "왼" if sd == "left" else "오른"
             if not (ready and ok[sd]) or jump[sd]:
                 if armed[sd] and sess["active"]:
-                    print(f"[xr] {'왼' if sd == 'left' else '오른'}손 멈춤 ({lost_why(sd)}) — 그립을 놓았다 다시 눌러야 움직임", flush=True)
+                    lost[sd] = {"t": t_now, "jump": bool(jump[sd])}
+                    print(f"[xr] {nm}손 멈춤 ({lost_why(sd)}) — " + ("그립을 놓았다 다시 눌러야 움직임" if jump[sd] else
+                          f"{REARM_AUTO_S:.0f} 초 안에 값이 다시 들어오면 이어서 따라감"), flush=True)
+                if jump[sd] and lost.get(sd):
+                    lost[sd]["jump"] = True
                 armed[sd] = False
             elif a.no_deadman or not squeeze[sd]:
                 armed[sd] = True                      # 놓은 것을 봤음 → 다음 누름부터 따라감
+                lost[sd] = None
+            elif lost.get(sd) and not lost[sd]["jump"] and t_now - lost[sd]["t"] <= REARM_AUTO_S and sess["active"]:
+                armed[sd] = True                      # 짧은 값 멈춤 · 추적 잃음이 튐 없이 풀림 → 그립을 쥔 채로 이어서 따라감
+                print(f"[xr] {nm}손 다시 따라감 ({t_now - lost[sd]['t']:.1f}s 뒤 · 튐 없음)", flush=True)
+                lost[sd] = None
         live["input"] = ready
         if real and sess["active"] and not ready:
             # Quest 입력이 아직 없음 (VR 안 들어감 · 화면 꺼짐) — 그 자리 유지 명령만 보내 세션을 살려 둠 (팔은 안 움직임)
@@ -364,9 +407,12 @@ def main():
                     n_ok += 1
                     h = res.get("hands") or {}
                     stops = [f"{k[0].upper()}:{en(v.get('reason', ''))}" for k, v in h.items() if v.get("level") == "stop"]
-                    rearm = [sd[0].upper() for sd in ("left", "right") if squeeze[sd] and not armed[sd]]
+                    short = lambda sd: bool(lost.get(sd)) and not lost[sd]["jump"] and t_now - lost[sd]["t"] <= REARM_AUTO_S
+                    rearm = [sd[0].upper() for sd in ("left", "right") if squeeze[sd] and not armed[sd] and not short(sd)]
+                    wait = [sd[0].upper() for sd in ("left", "right") if squeeze[sd] and not armed[sd] and short(sd)]
                     sess["msg"] = (("STOP: " + " / ".join(stops))[:60] if stops else
-                                   f"{'/'.join(rearm)}: release GRIP, press again" if rearm else sess["base"])
+                                   f"{'/'.join(rearm)}: release GRIP, press again" if rearm else
+                                   f"{'/'.join(wait)}: input paused - keep holding" if wait else sess["base"])
                 except urllib.error.HTTPError as e:
                     sess.update(active=False, msg="ROBOT OFF - press VR START on pick web")
                     print(f"[xr] 실제 팔 세션 끝 ({e.code}: {e.read().decode(errors='ignore')[:120]})", flush=True)
