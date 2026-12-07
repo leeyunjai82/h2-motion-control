@@ -86,6 +86,7 @@ def main():
     ap.add_argument("model", nargs="?", help="data/policies 안 모델 이름 (없으면 목록만)")
     ap.add_argument("--device", default="CPU", choices=("CPU", "GPU", "NPU"))
     ap.add_argument("--sec", type=float, default=6.0, help="정상 실행 시간 [s]")
+    ap.add_argument("--no-smooth", action="store_true", help="부드럽게 이어 붙이기 (ACT temporal ensemble) 끄고 점검 — 기본은 실기와 같이 ACT 켬")
     a = ap.parse_args()
     if not a.model or not os.path.isfile(os.path.join(pol.MODEL_DIR, a.model, "config.json")):
         return list_models(a.model)
@@ -136,15 +137,16 @@ def main():
 
     def ensure_alive():
         if not R.policy.alive():
-            R.load(a.model, a.device)
+            R.load(a.model, a.device, smooth=False if a.no_smooth else None)
 
     print(f"[점검] 모델 {a.model} · {a.device}", flush=True)
     # 1 불러오기
     try:
         t0 = time.time()
-        info = R.load(a.model, a.device)
+        info = R.load(a.model, a.device, smooth=False if a.no_smooth else None)
         result("1 불러오기", True, f"{info['policy']} · {info['backend']} · 첫 추론 {info['infer_ms']} ms · 준비 {time.time() - t0:.1f} s"
-               + (f" · OpenVINO 차이 {info['ov_diff']:.2e}" if info.get("ov_diff") is not None else ""))
+               + (f" · OpenVINO 차이 {info['ov_diff']:.2e}" if info.get("ov_diff") is not None else "")
+               + (" · 부드럽게 이어 붙이기 (temporal ensemble)" if info.get("smooth") else ""))
     except Exception as e:  # noqa: BLE001
         result("1 불러오기", False, str(e))
         return report()

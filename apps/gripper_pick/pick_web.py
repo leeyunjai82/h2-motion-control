@@ -1079,10 +1079,13 @@ def make_app(r: Runner):
         if not pol.NAME_RE.match(name) or dev not in ("CPU", "GPU", "NPU", "AUTO"):
             raise HTTPException(400, "모델 이름 · 장치 (CPU/GPU/NPU/AUTO)")
         try:
-            info = r.pol.load(name, dev, task=str(body.get("task") or ""), fit=body.get("fit") or None)
+            sm = body.get("smooth")                    # None = 기본 (ACT 켬)
+            info = r.pol.load(name, dev, task=str(body.get("task") or ""), fit=body.get("fit") or None,
+                              smooth=None if sm is None else bool(sm))
         except Exception as e:  # noqa: BLE001
             raise HTTPException(409, f"불러오기 실패: {type(e).__name__}: {e}")
-        r.say(f"모델 불러옴 {name} — {info['policy']} · {info['backend']} {dev}, 준비 {info['load_s']} 초, 첫 추론 {info['infer_ms']} ms")
+        r.say(f"모델 불러옴 {name} — {info['policy']} · {info['backend']} {dev}, 준비 {info['load_s']} 초, 첫 추론 {info['infer_ms']} ms"
+              + (" · 부드럽게 이어 붙이기 (temporal ensemble)" if info.get("smooth") else ""))
         return info
 
     @app.post("/api/policy/start")

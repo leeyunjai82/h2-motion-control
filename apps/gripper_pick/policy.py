@@ -47,6 +47,8 @@ PARTS = (("left", slice(0, 7), slice(0, 7), 7), ("right", slice(7, 14), slice(8,
 ARM_IDX = list(range(0, 7)) + list(range(8, 15))   # action 16 중 팔 14 (범위 밖이면 멈춤)
 GRIP_IDX = [7, 15]                                 # action 16 중 그리퍼 (범위로 자르기만)
 
+TE_COEF = 0.01       # ACT temporal ensemble 계수 (ACT 논문 값) — 매 틱 다시 계산해 겹치는 chunk 를 평균 → chunk 이음매 점프 없앰
+TE_SLOW_MS = 25.0    # 이보다 느리면 30 Hz (33 ms) 에 못 맞춤 — 팔이 녹화보다 느리게 · 멈칫하며 움직임 (경고)
 CAM_STALE_S = 0.3    # 카메라 프레임이 이보다 오래되면 (카메라 멈춤) 추론하지 않고 멈춤
 PATH_STEP = 0.05     # 지금 목표 → 새 목표 직선 중간을 이 간격 [rad] 마다 검사 (한 틱 점프 상한 jump_rad 0.15 → 중간 최대 2 곳)
 
@@ -102,7 +104,7 @@ def models():
 class Infer:
     """pitron/learning/lerobot_infer.py 를 lerobot 가상환경에서 띄우고 stdin/stdout 으로 주고받음."""
 
-    def __init__(self, name, device, task="", fit=None):
+    def __init__(self, name, device, task="", fit=None, smooth=None):
         d = os.path.join(MODEL_DIR, name)
         cfg = _read(os.path.join(d, "config.json")) or {}
         self.h2 = _read(os.path.join(d, "h2_model.json")) or {}
@@ -117,6 +119,11 @@ class Infer:
             raise RuntimeError(f"ACT 외 정책 ({ptype}) 은 CPU 로만 — Intel GPU (torch) 추론은 확인 전. 장치를 CPU 로")
         else:
             args = ["--backend", "torch", "--device", "cpu"]
+        self.smooth = (ptype == "act") if smooth is None else bool(smooth)    # 기본: ACT 는 켬
+        if self.smooth:
+            if ptype != "act":
+                raise RuntimeError(f"부드럽게 이어 붙이기 (temporal ensemble) 는 ACT 만 — 이 모델은 {ptype}")
+            args += ["--temporal-ensemble", str(TE_COEF)]
         self.task = task or self.h2.get("task") or ""
         self.fit = fit or self.h2.get("fit") or "stretch"
         self.name, self.device, self.ptype = name, device, ptype
@@ -247,7 +254,7 @@ class PolicyRunner:
         self.tcp_box = {s: (np.asarray(box[s]["min"], float), np.asarray(box[s]["max"], float))
                         for s in ("left", "right") if isinstance(box.get(s), dict)}
 
-    def load(self, name, device, task="", fit=None):
+    def load(self, name, device, task="", fit=None, smooth=None):
         if self.running():
             raise RuntimeError("정책 실행 중")
         self.gen += 1                                 # 반복 대기 중이던 다음 회 (옛 모델) 를 무효로
@@ -258,7 +265,7 @@ class PolicyRunner:
         if self.policy is not None:
             self.policy.close()
         self.policy = None
-        self.policy = Infer(name, device, task, fit)
+        self.policy = Infer(name, device, task, fit, smooth)
         return self.info()
 
     def info(self):
@@ -268,7 +275,7 @@ class PolicyRunner:
         i = p.info
         return {"name": p.name, "device": p.device, "policy": p.ptype, "backend": i.get("backend"),
                 "cameras": [c["name"] for c in p.cams], "sizes": {c["name"]: f"{c['w']}×{c['h']}" for c in p.cams},
-                "fit": p.fit, "task": p.task, "chunk": i.get("n_action_steps"), "load_s": i.get("load_s"),
+                "fit": p.fit, "task": p.task, "chunk": i.get("n_action_steps"), "smooth": p.smooth, "load_s": i.get("load_s"),
                 "infer_ms": i.get("infer_ms"), "ov_diff": i.get("ov_diff"), "episodes": p.h2.get("dataset_episodes"),
                 "steps": p.h2.get("step"), "dataset": p.h2.get("dataset"), "has_h2": bool(p.h2),
                 "tcp_box": bool(self.tcp_box)}
@@ -316,6 +323,11 @@ class PolicyRunner:
             w.append("관절 이름 정보 없음 (h2_model.json) — 이 로봇 데이터셋으로 학습한 모델인지 확인")
         if not self.tcp_box:
             w.append("작업 범위 (policy_tcp_box) 설정 없음 — 집게 위치 범위 검사 안 함")
+        ms = p.info.get("infer_ms")
+        if p.smooth and ms is not None and ms > TE_SLOW_MS:
+            w.append(f"부드럽게 이어 붙이기 켬 — 추론 {ms:.0f} ms 라 30 Hz 에 못 맞춤 → 팔이 녹화보다 느리게 · 멈칫하며 움직임 (장치 NPU 권장)")
+        if p.ptype == "act" and not p.smooth:
+            w.append("부드럽게 이어 붙이기 끔 — chunk 가 바뀔 때 팔 목표가 튀어 점프 검사로 멈출 수 있음")
         cp = self.r.cam_pitch.read() if self.r.cam_pitch else None      # 경고만 (시작은 막지 않음, 2026-12-02)
         if cp is not None and abs(cp["diff"]) > 1.0:
             w.append(f"카메라 숙임 기준과 {cp['diff']:+.2f}° — 모델 입력 영상이 수집 때와 다를 수 있음 (거치대를 맞추는 것을 권장)")

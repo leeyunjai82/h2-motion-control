@@ -246,6 +246,8 @@ input[type=file].in{width:100%}
           <span class="mini">장치</span>
           <div class="row"><select class="in grow" id="mdev"><option>CPU</option><option>NPU</option><option>GPU</option></select>
             <button class="btn primary grow" id="mload">불러오기</button></div>
+          <span class="mini" title="ACT 만. 매 틱 다시 계산해 겹치는 동작을 평균 — chunk 가 바뀔 때 팔이 튀지 않음. 한 번 계산이 33 ms 안이어야 제 속도 (NPU 권장)">이어 붙이기</span>
+          <label class="sw"><input type="checkbox" id="msmooth" checked><span class="tr"></span><span>부드럽게 (temporal ensemble · NPU 권장)</span></label>
           <span class="mini" title="모델에 정보가 없을 때만 씀">영상 맞춤</span>
           <select class="in" id="mfit" title="모델에 정보가 없을 때만 씀"><option value="">모델 정보대로</option><option value="crop">자르기</option><option value="pad">검은 띠</option><option value="stretch">눌러 줄이기</option></select>
           <span class="mini">model zip</span>
@@ -532,7 +534,7 @@ modelList();
 async function loadModel(name) {
   if (!name) { alert("모델을 고르세요"); return; }
   $("minfo").textContent = `불러오는 중 (${name}) — 추론 프로세스 준비 · 변환에 몇십 초 걸릴 수 있음…`;
-  try { await post("/api/model/load", { name, device: $("mdev").value, fit: $("mfit").value || null }); }
+  try { await post("/api/model/load", { name, device: $("mdev").value, fit: $("mfit").value || null, smooth: $("msmooth").checked }); }
   catch (e) { alert(e.message); $("minfo").textContent = "실패: " + e.message; }
 }
 $("mload").onclick = () => loadModel($("msel").value);
@@ -565,7 +567,8 @@ function renderModel() {
   const FIT_KO = { crop: "자르기", pad: "검은 띠", stretch: "눌러 줄이기" };
   $("minfo").innerHTML = m ? `<b>${m.name}</b> <span class="sub">${m.policy} · ${m.backend === "openvino" ? "OpenVINO" : "torch"} ${m.device} · 첫 추론 ${m.infer_ms} ms</span><br>` +
       `<span class="sub">카메라 ${Object.entries(m.sizes || {}).map(([k, v]) => `${k} ${v}`).join(" · ")} · ${FIT_KO[m.fit] || m.fit}` +
-      `${m.dataset ? ` · ${m.dataset} ${m.episodes ?? "-"} 에피소드` : ""}${m.steps ? ` · ${m.steps} step` : ""}${m.task ? ` · 작업 "${m.task}"` : ""}</span>`
+      `${m.dataset ? ` · ${m.dataset} ${m.episodes ?? "-"} 에피소드` : ""}${m.steps ? ` · ${m.steps} step` : ""}${m.task ? ` · 작업 "${m.task}"` : ""}` +
+      `${m.smooth ? " · 부드럽게 이어 붙이기" : ""}</span>`
                            : ($("minfo").textContent.startsWith("올리는") || $("minfo").textContent.startsWith("불러오는") ? $("minfo").textContent : "불러온 모델 없음");
   const bad = p.check || [], wn = p.warn || [];
   $("mcheck").innerHTML = m && !p.running ? (bad.length ? bad.map(b => `<div class="bad">· ${b}</div>`).join("") : '<span class="ok">시작 조건 OK</span>') +
