@@ -722,7 +722,7 @@ $("camre").onclick = async () => {
 // ---- 할 일 (큰 글씨) — 지금 막혀 있는 것만 ----
 const CAMKO = { wrist_left: "왼손 카메라", wrist_right: "오른손 카메라" };
 function renderTodo(st) {
-  const t = [], infer = document.body.classList.contains("v-infer");
+  const t = [], infer = document.documentElement.classList.contains("v-infer");   // 보기 표시는 <html> 에 붙음 (312 줄)
   for (const n of Object.keys(st.cam_problems || {})) t.push(`<b>${CAMKO[n] || n}</b> 안 들어옴 → 카메라 칸 <b>[↻ 카메라 다시 연결]</b> · 그래도 안 되면 <b>USB 를 뽑았다 다시 꽂기</b>`);
   if (!infer && VR) {
     const b = VR.bridge;
@@ -735,6 +735,8 @@ function renderTodo(st) {
     t.unshift(`양팔이 준비 자세가 아님 → <b>[준비 자세로]</b> 누르기 (${infer ? "정책 시작" : "[● 시작]"} 하려면 필요 · <b>팔이 움직임</b>)`);
   if (!infer && st.rec && !st.rec.on) t.push(`맨 위 <b>수집 켬</b> 스위치 켜기 (꺼져 있으면 녹화 안 됨)`);
   if (st.rec && st.rec.pending) t.push(`방금 에피소드 <b>[저장] (S)</b> 또는 <b>[버리기] (D)</b>`);
+  const pol = st.policy || {};
+  if (infer && !pol.loaded && !pol.running) t.push(`② 추론 칸에서 모델 · 장치 (ACT 는 <b>NPU</b>) 고르고 <b>[불러오기]</b>`);
   const el = $("todo");
   el.style.display = t.length ? "" : "none";
   el.innerHTML = t.length ? `<div class="h">지금 할 일</div>` + t.map(x => `<div>▸ ${x}</div>`).join("") : "";
