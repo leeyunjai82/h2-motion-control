@@ -105,7 +105,7 @@ class XRTeleop:
         g = mdl.body_clear(qm, side)                             # 팔 겉면 ↔ 몸 겉면 실제 거리 (아래 값)
         if g < float(self.cfg["body_clear_m"]):
             _, part, pt = mdl.body_clear(qm, side, detail=True)
-            why.append(f"몸통 {g * 100:.1f} cm ({part}" + ("" if pt is None else f" · 높이 {pt[2]:.2f} m") + ")")
+            why.append(f"몸통 {g * 100:.1f} cm ({part} ↔ {mdl.body_region(pt)})")
         plane = None if getattr(self, "no_table", False) else self.r.table_plane
         low = None if plane is None else mdl.table_low(qm, side, plane, self.cfg["table_x_min_m"])   # 그리퍼 · 손목 · 팔꿈치 겉면
         if low is not None and low * 1000 < float(P["tip_clear_mm"]):

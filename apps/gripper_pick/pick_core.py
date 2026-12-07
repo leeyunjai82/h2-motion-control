@@ -444,6 +444,20 @@ class Model:
         """VR · 정책 뒤 한계용: 그 팔 겉면 가장 뒤 x [m, pelvis]."""
         return float(self.surf_pts(qm, side)[:, 0].min())
 
+    @staticmethod
+    def body_region(pt):
+        """걸린 팔 점 (pelvis xyz) → 가까운 몸 부위 이름 (로그용 어림 — 멈춤 판단에는 안 씀)."""
+        if pt is None:
+            return "몸"
+        x, y, z = float(pt[0]), abs(float(pt[1])), float(pt[2])
+        if z >= 0.55 and y < 0.15:
+            return "머리"
+        if 0.42 <= z < 0.55 and y < 0.15 and x > 0.09:
+            return "가슴 카메라"
+        if z < 0.10:
+            return "허리 · 엉덩이"
+        return "몸통 옆" if y >= 0.09 and x < 0.10 else "몸통 앞"
+
     def body_clear(self, qm, side, detail=False):
         """VR · 정책 · 스크립트 경로용: 그 팔 겉면 ↔ 몸 겉면 (BODY_FIELD) 실제 3D 거리의 아래 값 [m]. BODY_CAP 넘으면 BODY_CAP 근처.
         detail=True → (값, 부위, 그 점 pelvis xyz)."""
