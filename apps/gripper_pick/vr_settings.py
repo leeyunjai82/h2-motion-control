@@ -30,11 +30,10 @@ FIELDS = {
     "body_clear_m": ("팔꿈치 · 손목 · 그리퍼 겉면이 몸 (몸통 · 가슴 카메라 · 머리) 겉면에 이보다 가까우면 그 손 멈춤 (실제 거리)", "m", 0.01, 0.08),
     "arm_clear_m": ("양팔 (팔꿈치 · 손목 · 그리퍼) 겉면 사이가 이보다 가까우면 그 손 멈춤", "m", 0.02, 0.10),
     "back_limit_m": ("팔 · 그리퍼 겉면이 pelvis 기준 이보다 뒤로 가면 그 손 멈춤 (로봇 뒤 공간)", "m", -0.20, -0.10),
-    "table_x_min_m": ("테이블을 쟀을 때만 씀 — 이보다 앞에 있는 그리퍼만 테이블 높이 검사 (몸 옆으로 내린 손은 검사 안 함)", "m", 0.05, 0.25),
 }
 TITLE = {"real_max_vel": "관절 속도", "grip_open_mm": "그리퍼 벌림", "grip_close_pct": "그리퍼 닫힘", "hand_offset_m": "손 위치 보정",
-         "body_clear_m": "몸통 최소 거리", "arm_clear_m": "양팔 최소 거리", "back_limit_m": "뒤 한계", "table_x_min_m": "테이블 앞 끝"}
-ADVANCED = ("body_clear_m", "arm_clear_m", "back_limit_m", "table_x_min_m")
+         "body_clear_m": "몸통 최소 거리", "arm_clear_m": "양팔 최소 거리", "back_limit_m": "뒤 한계"}
+ADVANCED = ("body_clear_m", "arm_clear_m", "back_limit_m")
 
 
 def defaults():

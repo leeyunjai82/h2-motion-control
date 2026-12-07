@@ -57,7 +57,6 @@ pre.log{flex:1;min-height:80px;overflow:auto;background:#05080c;border:1px solid
 #todo b{color:#fff}#todo div+div{margin-top:4px}
 #todo .h{font-size:12px;letter-spacing:1.5px;color:var(--amber);margin-bottom:4px}
 #vrc-msg{font-size:15px;color:#ffd9a0}
-#vhead.tblpick{cursor:crosshair;outline:3px solid var(--amber);outline-offset:-3px}
 .card-h{font-size:10px;letter-spacing:1.5px;text-transform:uppercase;color:var(--dim);box-shadow:inset 3px 0 0 var(--accent);
   padding:9px 13px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;background:var(--panel2);gap:8px}
 .card.alert .card-h{box-shadow:inset 3px 0 0 var(--amber)}
@@ -148,7 +147,6 @@ input[type=file].in{width:100%}
       <span class="chip" id="chip-arm">팔 <b>-</b></span>
       <span class="chip" id="chip-xr">VR <b>-</b></span>
       <span class="chip" id="chip-rec">녹화 <b>-</b></span>
-      <span class="chip" id="chip-tbl">테이블 <b>-</b></span>
     </div>
   </div>
 </div>
@@ -204,8 +202,7 @@ input[type=file].in{width:100%}
             <button class="btn sm" id="rdybtn">준비 자세로</button>
             <button class="btn sm" id="defbtn" title="robot.yaml default_arm_deg — FSM 703 이 잡는 자세 (팔 내림). 끝낼 때 · Damp 전에">기본 자세로</button></div>
           <span class="mini">관절 속도</span>
-          <div class="row"><select class="in" id="vel"><option>0.2</option><option selected>0.3</option><option>0.5</option><option>0.7</option><option>1.0</option></select><span class="sub">rad/s</span>
-            <label class="sw" style="margin-left:auto"><input type="checkbox" id="notable"><span class="tr"></span><span>테이블 검사 끔</span></label></div>
+          <div class="row"><select class="in" id="vel"><option>0.2</option><option selected>0.3</option><option>0.5</option><option>0.7</option><option>1.0</option></select><span class="sub">rad/s</span></div>
         </div>
         <div class="btns">
           <button class="btn primary big" id="start">● 시작<span class="kbd">Space</span></button>
@@ -237,11 +234,7 @@ input[type=file].in{width:100%}
           <div class="row"><span id="prdy" class="grow">—</span>
             <button class="btn sm" id="prdybtn">준비 자세로</button>
             <button class="btn sm" id="pdefbtn" title="robot.yaml default_arm_deg — FSM 703 이 잡는 자세 (팔 내림). 끝낼 때 · Damp 전에">기본 자세로</button></div>
-          <span class="mini">테이블 (선택)</span>
-          <div class="row"><span id="ptbl" class="grow">—</span>
-            <button class="btn sm" id="ptblbtn">테이블 재기</button><button class="btn sm" id="ptblclr">지우기</button></div>
         </div>
-        <div class="hint" id="ptblhint">테이블을 재면 그리퍼가 테이블 + 5 mm 아래로 가면 멈춤 (안 재면 검사 없이 실행). [테이블 재기] → 머리 카메라 화면에서 테이블 빈 곳을 2–3 군데 클릭 (가상: 회색 격자 = 높이 0.14 m 평면)</div>
       </div>
     </div>
 
@@ -334,7 +327,7 @@ async function start() {
   if (!$("recon").checked && !confirm("수집이 꺼져 있습니다 (녹화 안 됨). 그래도 시작할까요?")) return;
   if (+$("vel").value > 0.5 && !confirm(`관절 속도 ${$("vel").value} rad/s — 빠름. 팔이 사람 손을 빨리 따라와 멈출 여유가 줄어듭니다.\n팔 주변을 비우고 [정지] 를 바로 누를 수 있습니까?`)) return;
   busy = true;
-  try { await post("/api/xr/start", { max_vel: +$("vel").value, no_table: $("notable").checked }); }
+  try { await post("/api/xr/start", { max_vel: +$("vel").value }); }
   catch (e) { alert(e.message); } finally { busy = false; }
 }
 const returning = () => st && !st.xr.active && st.busy && st.phase === "running";    // [■ 끝] 뒤 자동 복귀 중
@@ -365,7 +358,7 @@ async function toReady() {
   } catch (e) { alert(e.message); } finally { busy = false; }
 }
 $("rdybtn").onclick = toReady;
-// 기본 자세 (팔 내림 — robot.yaml default_arm_deg, FSM 703 이 잡는 자세): 끝낼 때 · Damp 전에. 경유 자세 · 테이블 검사는 서버 계획 그대로
+// 기본 자세 (팔 내림 — robot.yaml default_arm_deg, FSM 703 이 잡는 자세): 끝낼 때 · Damp 전에. 경유 자세는 서버 계획 그대로
 async function toDefault() {
   if (busy || !st || st.busy || st.xr.active || (st.policy && st.policy.running)) return;
   if (!confirm("양팔을 기본 자세 (팔 내림) 로 옮깁니다 (오른팔 → 왼팔). 주변을 확인했나요?")) return;
@@ -384,28 +377,7 @@ async function toDefault() {
 $("defbtn").onclick = toDefault;
 $("pdefbtn").onclick = toDefault;
 $("prdybtn").onclick = toReady;
-// 테이블 재기 (추론 보기): 머리 카메라 화면 클릭 → 그 자리 깊이로 테이블 평면 (잡기 웹 [테이블 점 추가] 와 같은 /api/table)
-let tblPick = false;
-function setTblPick(on) { tblPick = on; $("vhead").classList.toggle("tblpick", on); $("ptblbtn").textContent = on ? "재기 끝" : "테이블 재기"; }
-$("ptblbtn").onclick = () => setTblPick(!tblPick);
-$("ptblclr").onclick = async () => { if (!confirm("테이블 점을 모두 지웁니다. 계속?")) return; try { await post("/api/table/clear"); } catch (e) { alert(e.message); } };
-$("vhead").addEventListener("click", async e => {
-  if (!tblPick) return;
-  const im = e.currentTarget, r = im.getBoundingClientRect(), nw = im.naturalWidth, nh = im.naturalHeight;
-  if (!nw || !nh) return;
-  const k = Math.min(r.width / nw, r.height / nh), ox = (r.width - nw * k) / 2, oy = (r.height - nh * k) / 2;   // object-fit: contain
-  const u = (e.clientX - r.left - ox) / k, v = (e.clientY - r.top - oy) / k;
-  if (u < 0 || v < 0 || u >= nw || v >= nh) return;
-  try { const t = await post("/api/table", { u, v }); $("ptblhint").innerHTML = `<span class="ok">테이블 z ${(+t.table_z).toFixed(3)} m</span> · 점 ${t.n ?? "-"} — 2–3 군데 찍고 [재기 끝]`; }
-  catch (err) { $("ptblhint").innerHTML = `<span class="bad">${err.message}</span>`; }
-});
 $("start").onclick = start; $("stop").onclick = stop;
-// 테이블 검사 끔: 사람이 직접, 확인 뒤에만 (자동으로 켜지 않음). 켜져 있는 동안 경고
-$("notable").onchange = () => {
-  const el = $("notable");
-  if (el.checked && !confirm("테이블 검사를 끕니다 — 그리퍼가 테이블 · 물건에 닿아도 멈추지 않습니다.\n팔 아래에 아무것도 없을 때만 쓰세요. 계속?")) el.checked = false;
-  el.closest("label").style.color = el.checked ? "var(--warn)" : "";
-};
 $("keep").onclick = () => decide(true); $("drop").onclick = () => decide(false);
 document.addEventListener("keydown", e => {
   if (document.documentElement.classList.contains("v-infer")) return;   // 추론 보기: 수집 단축키 (Space = VR 시작 · S · D) 안 받음
@@ -505,10 +477,8 @@ function render() {
     $("cam-fps").innerHTML = Object.entries(st.cam_fps).map(([k, v]) => `${short[k] || k} <b class="${v != null && v < 25 ? "warn" : ""}">${v == null ? "-" : v.toFixed(0)}</b>`).join(" · ") + " fps";
   }
   renderCams(st); renderTodo(st);
-  $("ptbl").innerHTML = st.table_z == null ? '<span class="warn">안 잼 — 테이블 검사 없이 실행</span>' : `<span class="ok">z ${st.table_z.toFixed(3)} m</span>`;
-  $("ptblbtn").disabled = !!(st.policy && st.policy.running) || x.active;
   const prepOk = rd && rd.right.at && rd.left.at;
-  $("iprep-tag").textContent = prepOk ? (st.table_z != null ? "준비됨" : "준비됨 · 테이블 검사 없음") : "준비 필요";
+  $("iprep-tag").textContent = prepOk ? "준비됨" : "준비 필요";
   $("xrmsg").innerHTML = x.active ? `<span class="ok">● ${x.msg}</span> · 명령 ${x.n}`
     : ret ? `<span class="warn">● ${st.stage}</span> <span class="sub">(녹화 중 · 멈추려면 Space)</span>`
     : `<span class="sub">${x.msg}</span>` + (st.stage && /복귀/.test(st.stage) ? ` <span class="sub">· ${st.stage}</span>` : "");
@@ -532,7 +502,6 @@ function render() {
   chip("chip-arm", "팔", armOk ? "ok" : "없음", armOk ? "ok" : "err");
   chip("chip-xr", "VR", x.active ? "조작 중" : ret ? "복귀 중" : "꺼짐", x.active || ret ? "busy" : "");
   chip("chip-rec", "녹화", r.active ? `${(r.n / 30).toFixed(0)} 초` : r.pending ? "결정 대기" : r.on ? "켬" : "꺼짐", r.active ? "err" : r.pending ? "busy" : r.on ? "info" : "");
-  chip("chip-tbl", "테이블", st.table_z == null ? "안 잼" : `z ${st.table_z.toFixed(3)}`, st.table_z == null ? "busy" : "ok");
   const g = st.gripper || {}; const gm = k => g[k] ? `${g[k].mm} mm` : "<span class='warn'>상태 없음</span>";
   const tcp = st.tcp || {}; const tp = k => tcp[k] ? tcp[k].map(v => v.toFixed(2)).join(", ") : "-";
   const rr = st.ready || {}; const rdy = k => rr[k] ? (rr[k].at ? "<span class='ok'>준비 자세</span>" : `준비 자세에서 ${rr[k].dist_cm} cm`) : "-";
@@ -540,8 +509,7 @@ function render() {
     `<span class="mini" style="display:inline">팔</span> ${armOk ? "<span class='ok'>ok</span>" : `<span class='bad'>${st.arm}</span>`} · 단계 ${({ idle: "대기" })[st.stage || st.phase] || st.stage || st.phase || "-"}<br>` +
     `<span class="mini" style="display:inline">그리퍼</span> 왼 ${gm("left")} · 오른 ${gm("right")}<br>` +
     `<span class="mini" style="display:inline">집게 위치</span> 왼 [${tp("left")}] · 오른 [${tp("right")}] m<br>` +
-    `<span class="mini" style="display:inline">팔 자세</span> 왼 ${rdy("left")} · 오른 ${rdy("right")}<br>` +
-    `<span class="mini" style="display:inline">테이블</span> ${st.table_z == null ? "<span class='warn'>안 잼</span>" : `z ${st.table_z.toFixed(3)} (점 ${st.table_n || "-"})`}` +
+    `<span class="mini" style="display:inline">팔 자세</span> 왼 ${rdy("left")} · 오른 ${rdy("right")}` +
     (st.cam_pitch ? `<br><span class="mini" style="display:inline">카메라 숙임 차이</span> ${st.cam_pitch.diff > 0 ? "+" : ""}${st.cam_pitch.diff.toFixed(2)}°` : "");
   $("robot-tag").textContent = armOk ? "연결" : "끊김";
   const lg = $("log"), atEnd = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 4;

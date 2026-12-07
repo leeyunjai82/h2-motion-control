@@ -1859,7 +1859,7 @@ button.big{padding:16px 10px;font-size:15px}
           <label class="fl">추론 장치<select id="inf-dev"><option>CPU</option><option>NPU</option><option>GPU</option></select></label>
           <div class="fx" id="inf-x"></div>
           <div class="fsec">② 실기 전 점검 — 로봇 없이 · 고른 모델 · 장치로</div>
-          <div class="row"><button class="ok2 sm" id="tl-safety" onclick="toolRun('safety')" style="flex:1">안전 점검<small>멈춤 장치 14 항목 · 가짜 팔</small></button>
+          <div class="row"><button class="ok2 sm" id="tl-safety" onclick="toolRun('safety')" style="flex:1">안전 점검<small>멈춤 장치 13 항목 · 가짜 팔</small></button>
             <button class="ok2 sm" id="tl-eval" onclick="toolRun('eval')" style="flex:1">오프라인 평가<small>데이터셋 5 에피소드와 비교</small></button>
             <button class="st sm" id="tl-stop" onclick="toolStop()" style="display:none">점검 중지</button></div>
           <div class="state" id="tl-s">아직 안 함</div>

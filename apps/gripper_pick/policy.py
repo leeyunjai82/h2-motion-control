@@ -15,7 +15,6 @@ policy.py — lerobot 정책 실행 (잡기 웹 pick_web 이 씀): 모델 폴더
     · 정책 출력이 모델의 학습 범위 (action min/max) 를 range_tol 넘게 벗어남 — 범위 안은 그대로, 약간 넘는 건 범위로 자름
     · 한 틱에 지금 목표에서 jump_rad 넘게 바뀌는 관절 명령 · 출력에 NaN · inf
     · 집게 가운데 (지령 관절 FK) 가 작업 범위 밖 — config/local.yaml policy_tcp_box (없으면 이 검사 안 함)
-    · 그리퍼 가장 낮은 점이 테이블 평면 + floor_clear 아래 (테이블을 쟀을 때)
     · 지령 ↔ 실측 관절 차이 > track_abort_deg (arm_server 응답)
     · 추론을 stall_s 넘게 기다림 · 최대 시간 · [정지]
   한 회 끝: min_run_s 지난 뒤 지령이 준비 자세 (양손) 에 hold_end_s 머묾 — 수집도 준비 자세에서 시작해 준비 자세로 끝남
@@ -54,7 +53,6 @@ DEFAULTS = {
     "range_tol": 0.15,       # 학습 범위 밖 허용 [rad] — 넘으면 멈춤 (안쪽은 범위로 자름)
     "jump_rad": 0.15,        # 한 틱에 지금 목표에서 이보다 크게 바뀌는 관절 명령 → 멈춤 (학습 범위 안이어도 튀는 출력)
                              #   VR 수집 0.3 rad/s = 한 틱 0.01 rad — 15 배 여유. 작아서 중간 경로도 끝 목표 검사로 덮임
-    "floor_clear": 0.005,    # 그리퍼 ↔ 테이블 최소 [m]
     "track_abort_deg": 15.0,
     "server_max_vel": 0.3,   # arm_server /stream 관절 속도 상한 [rad/s] — VR 수집 기본과 같게 (학습 데이터보다 빠르지 않게, 첫 실기 2026-12-02)
     "hold_end_s": 1.0,       # 준비 자세에 이만큼 머물면 한 회 끝
@@ -228,7 +226,7 @@ class PolicyStop(Exception):
 
 
 class PolicyRunner:
-    """pick_web Runner 와 붙어 동작: r.cam · r.wrist · r.grip · r.mdl · r.cam_pitch(실측) · r.table_plane · r.say."""
+    """pick_web Runner 와 붙어 동작: r.cam · r.wrist · r.grip · r.mdl · r.cam_pitch(실측) · r.say."""
 
     def __init__(self, r, pc):
         self.r, self.pc = r, pc
@@ -315,11 +313,9 @@ class PolicyRunner:
             w.append("관절 이름 정보 없음 (h2_model.json) — 이 로봇 데이터셋으로 학습한 모델인지 확인")
         if not self.tcp_box:
             w.append("작업 범위 (policy_tcp_box) 설정 없음 — 집게 위치 범위 검사 안 함")
-        if self.r.table_plane is None:                # 안 쟀으면 테이블 검사 없이 (경고만, 2026-12-02)
-            w.append("테이블 안 잼 — 테이블 검사 없이 실행 (그리퍼가 테이블에 닿아도 멈추지 않음)")
         cp = self.r.cam_pitch.read() if self.r.cam_pitch else None      # 경고만 (시작은 막지 않음, 2026-12-02)
         if cp is not None and abs(cp["diff"]) > 1.0:
-            w.append(f"카메라 숙임 기준과 {cp['diff']:+.2f}° — 카메라로 잰 테이블 높이 · 모델 입력 영상이 수집 때와 다를 수 있음 (거치대를 맞추는 것을 권장)")
+            w.append(f"카메라 숙임 기준과 {cp['diff']:+.2f}° — 모델 입력 영상이 수집 때와 다를 수 있음 (거치대를 맞추는 것을 권장)")
         if p.a_min is None:
             w.append("모델에 action 범위 통계 없음 — 범위 검사 안 함")
         return w
@@ -375,8 +371,7 @@ class PolicyRunner:
                 self.gen += 1                         # 사람이 누른 [시작] — 대기 중이던 옛 다음 회를 무효로
             self.repeat = bool(repeat)
             vr = vr_settings.get()
-            self.cfg.update(arm_clear_m=vr["arm_clear_m"], back_limit_m=vr["back_limit_m"], body_clear_m=vr["body_clear_m"],
-                            table_x_min_m=vr["table_x_min_m"])
+            self.cfg.update(arm_clear_m=vr["arm_clear_m"], back_limit_m=vr["back_limit_m"], body_clear_m=vr["body_clear_m"])
             self.stop_evt.clear()
             self.state = {"running": True, "step": 0, "infer_ms": None, "why_end": "", "phase": "정책", "wait_s": 0.0,
                           "run_no": run_no, "repeat": self.repeat}
@@ -510,21 +505,12 @@ class PolicyRunner:
                             break
                 if why_body:
                     raise PolicyStop(f"{why_body} — 멈춤")
-                for side, *_ in PARTS:                          # 손마다: 작업 범위 · 테이블
+                for side, *_ in PARTS:                          # 손마다: 작업 범위
                     T = mdl.tcp(qm, side)
                     if side in self.tcp_box:
                         lo, hi = self.tcp_box[side]
                         if np.any(T.translation < lo) or np.any(T.translation > hi):
                             raise PolicyStop(f"{side} 집게 가운데 {np.round(T.translation, 3).tolist()} 가 작업 범위 밖")
-                    if r.table_plane is not None:
-                        a0, bb, cc = r.table_plane
-                        tz = a0 + bb * T.translation[0] + cc * T.translation[1]
-                        low = mdl.lowest(qm, side)
-                        if low < tz + cfg["floor_clear"]:
-                            raise PolicyStop(f"{side} 그리퍼가 테이블에 {max(0.0, low - tz) * 1000:.0f} mm 까지 — 멈춤")
-                        arm_low = mdl.table_low(qm, side, r.table_plane, cfg["table_x_min_m"])   # 손목 · 팔꿈치도 (VR 과 같은 앞 끝)
-                        if arm_low is not None and arm_low < cfg["floor_clear"]:
-                            raise PolicyStop(f"{side} 팔 (손목 · 팔꿈치 · 그리퍼) 이 테이블에 {max(0.0, arm_low) * 1000:.0f} mm 까지 — 멈춤")
                 if self.stop_evt.is_set():                     # 검사하는 사이에 [정지] — 이 틱 팔 명령도 안 보냄
                     raise PolicyStop("정지")
                 rr = pc.call("/stream/cmd", {"token": tok, "deg": np.degrees(cmd).tolist()}, timeout=1.0)

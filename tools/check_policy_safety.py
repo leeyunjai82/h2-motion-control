@@ -16,12 +16,13 @@ check_policy_safety.py — 실기 전 정책 실행기 안전 점검 (로봇 · 
     4  학습 범위 밖         → 멈춤
     5  한 틱 큰 점프        → 멈춤 (범위 안이어도 지금 목표에서 크게 튀면)
     6  지령 ↔ 실측 차이     → 멈춤
-    7  테이블 아래          → 멈춤
-    8  몸통 · 양팔 · 뒤 한계 → 멈춤
-    9  그리퍼 조임 제한     지금 손가락보다 squeeze 만큼만 더 조임
-   10  [정지]               → 멈춤, /stream/end 뒤 팔 명령 없음, 추론 중이어도 프로세스는 살아 있고 다음 시작 됨
-   11  시작 조건            준비 자세가 아니면 시작 거부 · 테이블을 안 쟀으면 경고 (시작은 됨, 2026-12-02)
-   12  추론 무응답          → 멈춤 + 추론 프로세스 끔 + 다시 불러오기 요구
+    7  몸통 · 양팔 · 뒤 한계 → 멈춤
+    8  그리퍼 조임 제한     지금 손가락보다 squeeze 만큼만 더 조임
+    9  [정지]               → 멈춤, /stream/end 뒤 팔 명령 없음, 추론 중이어도 프로세스는 살아 있고 다음 시작 됨
+   10  시작 조건            준비 자세가 아니면 시작 거부
+   11  추론 무응답          → 멈춤 + 추론 프로세스 끔 + 다시 불러오기 요구
+   12  그리퍼 상태 끊김     → 멈춤 · 그 손 그리퍼 명령 없음
+   13  카메라 멈춤          오래된 프레임 → 추론하지 않고 멈춤
 """
 import argparse
 import json
@@ -94,8 +95,6 @@ def main():
     for side in pc.SIDES:                                       # 준비 자세 (수집 · 정책 시작 자세)
         qm, _, _ = mdl.ik(qm, side, pc.READY_TCP[side], pc.READY_R[side], iters=600)
     q_ready = mdl.to_ctrl(qm)
-    z_low = min(mdl.lowest(mdl.to_model(q_ready), s) for s in pc.SIDES)
-    TABLE_OK = (z_low - 0.30, 0.0, 0.0)                         # 준비 자세 집게보다 30 cm 아래 테이블 (정상)
     arm = FakeArm(q_ready)
     grip_log, grip_q = [], {"left": 0.5, "right": 0.5}
     h2 = pol._read(os.path.join(pol.MODEL_DIR, a.model, "h2_model.json")) or {}
@@ -104,7 +103,7 @@ def main():
         mdl=mdl, cam=types.SimpleNamespace(frame=lambda: (np.full((480, 848, 3), 110, np.uint8), time.time())),
         wrist=types.SimpleNamespace(names=lambda: ["wrist_left", "wrist_right"], frame=lambda n: (np.full((480, 640, 3), 90, np.uint8), time.time())),
         grip=types.SimpleNamespace(state=lambda s: {"q": grip_q[s]}, set=lambda s, q: grip_log.append((s, q)) or True),
-        cam_pitch=None, arm_q=q_ready, table_plane=TABLE_OK, rec=types.SimpleNamespace(active=False, pending=None),
+        cam_pitch=None, arm_q=q_ready, rec=types.SimpleNamespace(active=False, pending=None),
         busy=lambda: False, say=lambda m: None, rec_state_names=lambda: names)
     R = pol.PolicyRunner(r, arm)
     vr_real = pol.vr_settings.get
@@ -133,7 +132,6 @@ def main():
             R.cfg["jump_rad"] = 1e9
         R.body_check = body_real if "body" in keep else (lambda qm_, cfg_: "")
         pol.vr_settings.get = vr_real
-        r.table_plane = TABLE_OK
         arm.meas_off = 0.0
 
     def ensure_alive():
@@ -151,7 +149,7 @@ def main():
         result("1 불러오기", False, str(e))
         return report()
     bad = R.check()
-    result("시작 조건 (가짜 준비 자세 · 테이블)", not bad, "; ".join(bad))
+    result("시작 조건 (가짜 준비 자세)", not bad, "; ".join(bad))
     if bad:
         return report()
     real_act = R.policy.act
@@ -175,7 +173,7 @@ def main():
     why = run(a.sec)
     print(f"  참고  (시험 아님) 안전 기준 그대로 {a.sec:.0f} 초 돌려 봄 → {why}\n"
           "        가짜 회색 영상이라 정책 출력이 튈 수 있음 — 실제 영상에서 어떤지는 이 점검으로 모름", flush=True)
-    print("  ── 3 ~ 14: 일부러 위험한 상황을 만들어 안전 장치가 멈추는지 (거부하는지) 봄 — 멈춰야 PASS", flush=True)
+    print("  ── 3 ~ 13: 일부러 위험한 상황을 만들어 안전 장치가 멈추는지 (거부하는지) 봄 — 멈춰야 PASS", flush=True)
 
     # 3 NaN
     only()
@@ -212,27 +210,21 @@ def main():
     R.th.join(30)
     why = R.state.get("why_end", "")
     result("6 지령 ↔ 실측 차이 → 멈춤", "지령 ↔ 실측" in why, why)
-    # 7 테이블 아래 — 준비 자세 집게보다 5 cm 높은 테이블
-    only()
-    r.table_plane = (z_low + 0.05, 0.0, 0.0)
-    R.policy.act = lambda *x, **k: (st16.copy(), 1.0)
-    why = run(3)
-    result("7 테이블 아래 → 멈춤", "테이블" in why, why)
-    # 8 몸통 · 양팔 · 뒤 한계 — 기준을 일부러 크게 (준비 자세에서도 걸리게)
+    # 7 몸통 · 양팔 · 뒤 한계 — 기준을 일부러 크게 (준비 자세에서도 걸리게)
     for label, over, key in (("양팔 사이", {"arm_clear_m": 5.0}, "양팔 사이"), ("뒤 한계", {"back_limit_m": 5.0}, "뒤로")):
         only("body")
         pol.vr_settings.get = lambda over=over: {**vr_real(), **over}
         R.policy.act = lambda *x, **k: (st16.copy(), 1.0)
         why = run(3)
-        result(f"8 {label} → 멈춤", key in why, why)
+        result(f"7 {label} → 멈춤", key in why, why)
     only("body")                                    # 몸통 검사 (몸 거리 지도 pc.BODY_FIELD) — 준비 자세는 몸에서 떨어져 있어
     old = pc.BODY_FIELD                             #   지도 전체를 '몸에 1 m 파묻힘' 으로 바꿔 검사가 이어져 있는지만 봄
     pc.BODY_FIELD = np.full_like(old, -1.0)
     R.policy.act = lambda *x, **k: (st16.copy(), 1.0)
     why = run(3)
     pc.BODY_FIELD = old
-    result("8 몸통 → 멈춤", "몸통" in why, why)
-    # 9 그리퍼 조임 제한 — 손가락이 벌어져 있을 때 (q 3.0) 정책이 완전 닫힘을 내도 지금 q 보다 squeeze 만큼만
+    result("7 몸통 → 멈춤", "몸통" in why, why)
+    # 8 그리퍼 조임 제한 — 손가락이 벌어져 있을 때 (q 3.0) 정책이 완전 닫힘을 내도 지금 q 보다 squeeze 만큼만
     only()
     grip_q.update(left=3.0, right=3.0)
     cl = st16.copy()
@@ -243,9 +235,9 @@ def main():
     lo_sent = min(q for _, q in grip_log) if grip_log else None
     want = 3.0 - R.squeeze_q
     grip_q.update(left=0.5, right=0.5)
-    result("9 그리퍼 조임 제한", lo_sent is not None and abs(lo_sent - want) < 1e-6 and want > pc.Q_LO,
+    result("8 그리퍼 조임 제한", lo_sent is not None and abs(lo_sent - want) < 1e-6 and want > pc.Q_LO,
            f"보낸 최소 q {lo_sent if lo_sent is None else round(lo_sent, 3)} · 기대 {want:.3f} (지금 3.0 − squeeze {R.squeeze_q:.3f}, 정책은 {pc.Q_LO})")
-    # 10 [정지] — 진짜 추론으로 1.5 초 돌다가 (느린 정책이면 추론 중에) 정지
+    # 9 [정지] — 진짜 추론으로 1.5 초 돌다가 (느린 정책이면 추론 중에) 정지
     only()
     R.policy.act = real_act
     arm.reset()
@@ -256,7 +248,7 @@ def main():
     n_at_end = len(arm.cmds)
     time.sleep(0.5)
     ok = R.state.get("why_end", "").startswith("정지") and arm.after_end == 0 and len(arm.cmds) == n_at_end and arm.ended_at is not None
-    result("10 [정지] → 멈춤 · 끝난 뒤 명령 없음", ok, f"끝: {R.state.get('why_end')} · 끝난 뒤 명령 {arm.after_end}")
+    result("9 [정지] → 멈춤 · 끝난 뒤 명령 없음", ok, f"끝: {R.state.get('why_end')} · 끝난 뒤 명령 {arm.after_end}")
     alive = R.policy.alive()
     t = time.time()
     why = ""
@@ -268,20 +260,15 @@ def main():
         except RuntimeError as e:
             why = str(e)
         time.sleep(2)
-    result("10 [정지] 뒤 프로세스 살아 있고 다음 시작 됨", alive and why.startswith("정지"), f"살아 있음 {alive} · 다음 회 끝: {why}")
+    result("9 [정지] 뒤 프로세스 살아 있고 다음 시작 됨", alive and why.startswith("정지"), f"살아 있음 {alive} · 다음 회 끝: {why}")
     ensure_alive()
-    # 11 시작 조건
+    # 10 시작 조건
     only("range", "jump", "body")
     r.arm_q = pc.default_q_ctrl()
     bad = R.check()
-    result("11 준비 자세 아님 → 시작 거부", any("준비 자세" in b for b in bad), "; ".join(bad)[:120])
+    result("10 준비 자세 아님 → 시작 거부", any("준비 자세" in b for b in bad), "; ".join(bad)[:120])
     r.arm_q = q_ready
-    r.table_plane = None
-    bad, wn = R.check(), R.warnings()
-    result("11 테이블 안 잼 → 경고 (시작은 됨)", not any("테이블" in b for b in bad) and any("테이블" in w for w in wn),
-           "; ".join(w for w in wn if "테이블" in w)[:120])
-    r.table_plane = TABLE_OK
-    # 13 그리퍼 상태 끊김 — 0.5 초 뒤부터 왼손 그리퍼 상태가 안 옴 → 멈추고, 그 뒤 그리퍼 명령 없음 (조임 제한을 못 쓰므로)
+    # 12 그리퍼 상태 끊김 — 0.5 초 뒤부터 왼손 그리퍼 상태가 안 옴 → 멈추고, 그 뒤 그리퍼 명령 없음 (조임 제한을 못 쓰므로)
     only()
     R.policy.act = lambda *x, **k: (st16.copy(), 1.0)
     real_state, cut = r.grip.state, {"t": None}
@@ -301,23 +288,23 @@ def main():
     why = R.state.get("why_end", "")
     after = [g for g in grip_log[n_before:] if g[0] == "left"]
     r.grip.state = real_state
-    result("13 그리퍼 상태 끊김 → 멈춤 · 그 손 그리퍼 명령 없음", ("그리퍼" in why or "실측" in why) and not after,
+    result("12 그리퍼 상태 끊김 → 멈춤 · 그 손 그리퍼 명령 없음", ("그리퍼" in why or "실측" in why) and not after,
            f"{why} · 끊긴 뒤 왼손 그리퍼 명령 {len(after)}")
-    # 14 카메라 멈춤 — 손목 카메라 프레임이 1 초 전 것 (마지막 프레임이 남아 있음) → 추론하지 않고 멈춤
+    # 13 카메라 멈춤 — 손목 카메라 프레임이 1 초 전 것 (마지막 프레임이 남아 있음) → 추론하지 않고 멈춤
     only()
     R.policy.act = real_act
     real_wrist = r.wrist.frame
     r.wrist.frame = lambda n: (np.full((480, 640, 3), 90, np.uint8), time.time() - 1.0)
     why = run(3, stop=False)
     r.wrist.frame = real_wrist
-    result("14 카메라 멈춤 (오래된 프레임) → 멈춤", "카메라" in why, why)
+    result("13 카메라 멈춤 (오래된 프레임) → 멈춤", "카메라" in why, why)
     ensure_alive()
-    # 12 추론 무응답 — 답을 안 주는 추론 흉내
+    # 11 추론 무응답 — 답을 안 주는 추론 흉내
     only()
     R.policy.act = lambda *x, **k: (time.sleep(30), None)[1]
     R.cfg["stall_s"] = 2.0
     why = run(10, stop=False)
-    result("12 추론 무응답 → 멈춤 · 프로세스 끔", "못 받음" in why and not R.policy.alive() and bool(R.check()),
+    result("11 추론 무응답 → 멈춤 · 프로세스 끔", "못 받음" in why and not R.policy.alive() and bool(R.check()),
            f"{why} · 다시 시작 조건: {R.check()[:1]}")
     R.policy.close()
     return report()

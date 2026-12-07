@@ -119,7 +119,7 @@ def feed_video(tv, base, status):
 
 def en(reason):
     """Quest 화면 글자 (OpenCV 글꼴은 한글 안 됨) — 멈춤 이유를 영어로."""
-    keys = (("몸통", "BODY"), ("테이블", "TABLE"), ("다른 팔", "ARMS"), ("뒤로", "BACK"), ("한 번에", "IK JUMP"))
+    keys = (("몸통", "BODY"), ("다른 팔", "ARMS"), ("뒤로", "BACK"), ("한 번에", "IK JUMP"))
     return ",".join(e for k, e in keys if k in reason) or "LIMIT"
 
 

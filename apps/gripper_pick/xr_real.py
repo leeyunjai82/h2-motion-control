@@ -7,10 +7,10 @@ xr_real.py — VR 조작 (xr_teleoperate H2 IK) → 실제 팔 · 그리퍼.  �
   시작은 사람이 잡기 웹 [VR 시작] 을 눌러야 함 (xr_virtual 은 세션이 열릴 때만 보냄).
 
   안전 (겹겹이):
-   - 시작 조건: 실기 팔 (카메라만 · 다른 동작 중이면 거부) · arm_server hold · 485 보드 · 앞 에피소드 결정 (테이블 · 카메라 숙임은 경고만)
+   - 시작 조건: 실기 팔 (카메라만 · 다른 동작 중이면 거부) · arm_server hold · 485 보드 · 앞 에피소드 결정 (카메라 숙임은 경고만)
    - 팔 속도: arm_server 스트림 max_vel (기본 gripper.yaml xr_view.real_max_vel 0.3 rad/s, 상한 1.0)
    - 데드맨: 그립(중지)을 누른 손만 팔이 움직임. 그리퍼는 트리거만 따름 — 놓음 75 mm ~ 끝까지 42 mm (물건 50 mm 고정, 그 아래로 안 닫힘)
-   - 손별 검사: 몸통 (팔 겉면 ↔ 몸 앞면) · 다른 팔 (겉면 사이) · 테이블 (잰 평면) · 뒤 한계 → 걸리면 그 손은 이번 명령을 버리고 그 자리
+   - 손별 검사: 몸통 (팔 겉면 ↔ 몸 앞면) · 다른 팔 (겉면 사이) · 뒤 한계 → 걸리면 그 손은 이번 명령을 버리고 그 자리
    - 한 번에 크게 다른 목표 (관절 0.5 rad 넘게 — IK 가 튐) 는 버림
    - 끝 자세만이 아니라 지난 목표 → 새 목표 직선 중간도 0.05 rad 마다 검사 (arm_server 는 14 축 같은 비율로 그 직선 위로만 감)
    - 명령 · 실측 차이 > pick.track_abort_deg → 세션 끝 (걸리거나 부딪힘)
@@ -106,10 +106,6 @@ class XRTeleop:
         if g < float(self.cfg["body_clear_m"]):
             _, part, pt = mdl.body_clear(qm, side, detail=True)
             why.append(f"몸통 {g * 100:.1f} cm ({part} ↔ {mdl.body_region(pt)})")
-        plane = None if getattr(self, "no_table", False) else self.r.table_plane
-        low = None if plane is None else mdl.table_low(qm, side, plane, self.cfg["table_x_min_m"])   # 그리퍼 · 손목 · 팔꿈치 겉면
-        if low is not None and low * 1000 < float(P["tip_clear_mm"]):
-            why.append(f"테이블 {low * 1000:.0f} mm")
         ag = mdl.arm_clear(qm)                                  # 양팔 겉면 사이 (구 묶음 — 실제보다 작게만 나옴)
         if ag < float(self.cfg["arm_clear_m"]):
             _, pair = mdl.arm_clear(qm, detail=True)
@@ -120,7 +116,7 @@ class XRTeleop:
         return why
 
     # ---------- 세션 ----------
-    def start(self, max_vel, cam_pitch_max, no_table=False):
+    def start(self, max_vel, cam_pitch_max):
         r = self.r
         with self.lk:
             if self.active:
@@ -131,9 +127,6 @@ class XRTeleop:
                 raise HTTPException(409, "다른 동작 중")
             if r.rec.pending is not None:
                 raise HTTPException(409, "앞 에피소드를 [저장] 또는 [버리기] 먼저")
-            if r.table_plane is None and not no_table:        # 안 쟀으면 테이블 검사 없이 (경고만, 2026-12-02)
-                no_table = True
-                r.say("⚠ 테이블 안 잼 — 테이블 검사 없이 VR 조작 (그리퍼가 테이블에 닿아도 멈추지 않음)")
             if not (0.0 < float(max_vel) <= MAX_VEL_CAP):
                 raise HTTPException(400, f"속도 0 ~ {MAX_VEL_CAP} rad/s")
             try:                         # 웹에서 바꾼 설정은 이번 세션부터 (조작 중에는 안 바뀜)
@@ -151,7 +144,7 @@ class XRTeleop:
                 raise HTTPException(409, f"준비 자세가 아님 ({', '.join(off)}) — 먼저 [준비 자세로]")
             cp = r.cam_pitch.read() if r.cam_pitch else None   # 경고만 (시작은 막지 않음, 2026-12-02)
             if cp is not None and abs(cp["diff"]) > cam_pitch_max:
-                r.say(f"⚠ 카메라 숙임 기준과 {cp['diff']:+.2f}° — 카메라로 잰 테이블 높이 · 녹화 영상이 다를 수 있음 (거치대를 맞추는 것을 권장)")
+                r.say(f"⚠ 카메라 숙임 기준과 {cp['diff']:+.2f}° — 녹화 영상이 다를 수 있음 (거치대를 맞추는 것을 권장)")
             if not r.sim:
                 import glob
                 if not glob.glob("/dev/ttyUSB*"):
@@ -176,22 +169,21 @@ class XRTeleop:
             self.epoch += 1
             r.stop_evt.clear()             # 예전 [정지] 가 남아 이번 세션 [■ 끝] 복귀를 막지 않게 — 이 세션 중 누른 [정지] 만 봄
             self.active = True
-            self.no_table = bool(no_table)
-            self.msg = f"VR 조작 중 (관절 {self.max_vel:.2f} rad/s" + (", 테이블 검사 끔)" if self.no_table else ")")
+            self.msg = f"VR 조작 중 (관절 {self.max_vel:.2f} rad/s)"
         with r.lk:
             r.phase, r.stage, r.waiting = "vr", "VR 조작", False
         r.stage_idx = 1
         if r.rec_on:
             try:
                 r.rec.start(r.rec_name, r.rec_cameras(), r.rec_state_names(), r.rec_sample,
-                            {"side": "both", "mode": "vr", "stages": ["시작", "VR 조작", "준비 자세 복귀"], "table_plane": r.table_plane,
+                            {"side": "both", "mode": "vr", "stages": ["시작", "VR 조작", "준비 자세 복귀"],
                              "max_vel": self.max_vel},
                             fit=r.rec_new["fit"], task=r.rec_new["task"])
                 r.say(f"녹화 시작 → {r.rec_name} (VR)")
             except (ValueError, RuntimeError) as e:
                 self.stop(f"녹화 시작 못 함: {e}")
                 raise HTTPException(409, f"녹화 시작 못 함: {e}")
-        r.say(f"VR 조작 시작 — 관절 {self.max_vel:.2f} rad/s, 그립을 누른 손만 움직임" + (" · ⚠ 테이블 검사 끔" if self.no_table else ""))
+        r.say(f"VR 조작 시작 — 관절 {self.max_vel:.2f} rad/s, 그립을 누른 손만 움직임")
         return {"ok": True, "epoch": self.epoch, "q": self.q0_named}
 
     def _note_stop(self, side, why, events, text):
@@ -257,12 +249,11 @@ class XRTeleop:
             if not ok:
                 raise RuntimeError(msg)
             pc.set_speed(min(float(r.speed), 2.0))
-            floor = r.table_z if not getattr(self, "no_table", False) else None
             for side in sides:
                 ok, msg, q_now = pc.arm_ready_check()
                 if not ok:
                     raise RuntimeError(msg)
-                segs, info = pc.plan_ready(self.mdl, q_now, side, floor)     # XR 전용 모델 (녹화 스레드와 Data 안 겹침)
+                segs, info = pc.plan_ready(self.mdl, q_now, side, None)      # 지금 높이 기준으로 위로 듦 · XR 전용 모델 (녹화 스레드와 Data 안 겹침)
                 if segs is None:
                     if "이미" in str(info):
                         continue
