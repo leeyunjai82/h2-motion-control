@@ -12,7 +12,8 @@ policy.py — lerobot 정책 실행 (잡기 웹 pick_web 이 씀): 모델 폴더
     답이 왔으면 그 action 으로 안전 필터 → 팔 14 축 /stream/cmd · 그리퍼 목표
     답이 아직이면 (chunk 를 새로 계산 중) 마지막 목표를 다시 보냄 = 그 자리에 멈춰 기다림 (arm_server 세션 유지)
   멈춤 (팔은 그 자리, 그리퍼는 그 상태 유지)
-    · 정책 출력이 모델의 학습 범위 (action min/max) 를 range_tol 넘게 벗어남 — 범위 안은 그대로, 약간 넘는 건 범위로 자름
+    · 팔 관절 출력이 모델의 학습 범위 (action min/max) 를 range_tol 넘게 벗어남 — 범위 안은 그대로, 약간 넘는 건 범위로 자름
+      (그리퍼는 멈추지 않고 범위로 자르기만 — 그 뒤 Q_LO~Q_HI · 조임 제한 squeeze 가 따로 막음)
     · 한 틱에 지금 목표에서 jump_rad 넘게 바뀌는 관절 명령 · 출력에 NaN · inf
     · 집게 가운데 (지령 관절 FK) 가 작업 범위 밖 — config/local.yaml policy_tcp_box (없으면 이 검사 안 함)
     · 지령 ↔ 실측 관절 차이 > track_abort_deg (arm_server 응답)
@@ -43,12 +44,14 @@ FPS = 30.0
 STATE_DIM = 16
 # 모델 state · action 16 → 팔 14 (제어 순서) · 그리퍼: (손, 팔 14 자리, action 팔 7 자리, action 그리퍼 자리)
 PARTS = (("left", slice(0, 7), slice(0, 7), 7), ("right", slice(7, 14), slice(8, 15), 15))
+ARM_IDX = list(range(0, 7)) + list(range(8, 15))   # action 16 중 팔 14 (범위 밖이면 멈춤)
+GRIP_IDX = [7, 15]                                 # action 16 중 그리퍼 (범위로 자르기만)
 
 CAM_STALE_S = 0.3    # 카메라 프레임이 이보다 오래되면 (카메라 멈춤) 추론하지 않고 멈춤
 PATH_STEP = 0.05     # 지금 목표 → 새 목표 직선 중간을 이 간격 [rad] 마다 검사 (한 틱 점프 상한 jump_rad 0.15 → 중간 최대 2 곳)
 
 DEFAULTS = {
-    "max_s": 90.0,           # 최대 실행 시간 [s]
+    "max_s": 120.0,          # 최대 실행 시간 [s] — 수집 에피소드가 길면 (1 분 넘음) 그보다 여유 있게
     "stall_s": 15.0,         # 추론 답을 이만큼 못 받으면 멈춤 [s] (그동안 팔은 제자리)
     "range_tol": 0.15,       # 학습 범위 밖 허용 [rad] — 넘으면 멈춤 (안쪽은 범위로 자름)
     "jump_rad": 0.15,        # 한 틱에 지금 목표에서 이보다 크게 바뀌는 관절 명령 → 멈춤 (학습 범위 안이어도 튀는 출력)
@@ -480,10 +483,10 @@ class PolicyRunner:
                     continue
                 # 안전 필터
                 if p.a_min is not None:
-                    over = np.maximum(p.a_min - a, a - p.a_max)
+                    over = np.maximum(p.a_min - a, a - p.a_max)[ARM_IDX]          # 팔만 — 그리퍼는 아래에서 자르기만
                     if np.max(over) > cfg["range_tol"]:
-                        k = int(np.argmax(over))
-                        raise PolicyStop(f"정책 출력이 학습 범위 밖 ({r.rec_state_names()[k]} {math.degrees(over[k]):.0f}° 넘음)")
+                        k = ARM_IDX[int(np.argmax(over))]
+                        raise PolicyStop(f"정책 출력이 학습 범위 밖 ({r.rec_state_names()[k]} {math.degrees(float(np.max(over))):.0f}° 넘음)")
                     a = np.clip(a, p.a_min, p.a_max)
                 cmd = target.copy()
                 for _, csl, asl, _ in PARTS:

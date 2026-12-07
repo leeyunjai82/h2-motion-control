@@ -13,7 +13,7 @@ check_policy_safety.py — 실기 전 정책 실행기 안전 점검 (로봇 · 
     1  불러오기             모델 · 장치 · 첫 추론 시간
     2  정상 실행            지령 주기 (30 Hz) · 가장 긴 간격 < 0.2 s (arm_server 가 0.2 s 뒤 멈추는 기준) · 관절 한계 · 그리퍼 범위
     3  NaN 출력             → 멈춤
-    4  학습 범위 밖         → 멈춤
+    4  학습 범위 밖         팔 → 멈춤 · 그리퍼만 → 멈추지 않고 범위로 자름
     5  한 틱 큰 점프        → 멈춤 (범위 안이어도 지금 목표에서 크게 튀면)
     6  지령 ↔ 실측 차이     → 멈춤
     7  몸통 · 양팔 · 뒤 한계 → 멈춤
@@ -187,6 +187,18 @@ def main():
         R.policy.act = lambda *x, **k: (far.copy(), 1.0)
         why = run(3)
         result("4 학습 범위 밖 → 멈춤", "학습 범위" in why, why)
+        # 4 그리퍼만 범위 밖 → 멈추지 않고 학습 범위로 자름 (팔은 범위 안)
+        only("range")
+        lo, hi = R.policy.a_min, R.policy.a_max
+        g_out = np.clip(st16, lo, hi)
+        g_out[[7, 15]] = hi[[7, 15]] + 1.0
+        R.policy.act = lambda *x, **k: (g_out.copy(), 1.0)
+        grip_log.clear()
+        why = run(2)
+        sent = {s: [q for sd, q in grip_log if sd == s] for s in ("left", "right")}
+        clipped = all(sent[s] and max(sent[s]) <= hi[i] + 1e-6 for s, i in (("left", 7), ("right", 15)))
+        result("4 그리퍼만 범위 밖 → 멈추지 않고 자름", why.startswith("정지") and clipped,
+               f"끝: {why} · 보낸 그리퍼 최대 왼 {max(sent['left'] or [float('nan')]):.3f} (범위 {hi[7]:.3f}) · 오른 {max(sent['right'] or [float('nan')]):.3f} (범위 {hi[15]:.3f})")
     else:
         result("4 학습 범위 밖 → 멈춤", False, "모델에 action 범위 통계 없음 — 범위 검사가 안 됨")
     # 5 한 틱 큰 점프 (0.6 rad)

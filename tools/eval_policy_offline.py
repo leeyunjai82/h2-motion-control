@@ -10,7 +10,7 @@ eval_policy_offline.py — 로봇 없이 모델 확인: 수집한 실제 영상 
   실기와 다른 점: 관절 입력이 로봇 실측이 아니라 녹화값 (모델 출력이 팔을 움직이지 않음 — open-loop)
   결과
     · 관절 오차: 모델 출력 ↔ 녹화 action (팔 14 관절 [deg] · 그리퍼 2 [q])
-    · 실기 안전 필터 미리 보기: 학습 범위 (range_tol) · 한 틱 점프 (jump_rad) — 실기였으면 멈췄을 프레임 수 · 처음 프레임
+    · 실기 안전 필터 미리 보기: 팔 학습 범위 (range_tol, 그리퍼는 자르기만) · 한 틱 점프 (jump_rad) — 실기였으면 멈췄을 프레임 수 · 처음 프레임
     · data/logs/policy_eval_<모델>_<시각>/ep_<번호>.png (회색 = 녹화, 하늘색 = 모델, 빨강 = 실기라면 멈춤) · summary.json
   lerobot 가상환경 (수집 · 추론) 에서 돎 — 다른 python 으로 실행하면 그 환경으로 다시 실행함.
 """
@@ -218,6 +218,7 @@ def main():
             inf.reset()
             rec, pred, ms = [], [], []
             stop_range, stop_jump = [], []
+            grip_clip = 0                                                       # 그리퍼가 범위 밖이라 자른 프레임 (멈춤 아님)
             target = None
             jumps = []
             why = {}                                                            # 멈춤 원인 관절: (종류, 이름) → [회수, 최대]
@@ -239,14 +240,15 @@ def main():
                     stop_range.append(i)
                     continue
                 a_cl = act
-                if amin is not None:                                            # 실기: 범위 밖 → 멈춤, 안쪽은 자름
+                if amin is not None:                                            # 실기: 팔이 범위 밖 → 멈춤, 그리퍼는 자르기만
                     over = np.maximum(amin - act, act - amax)
-                    if float(np.max(over)) > RANGE_TOL:
+                    if float(np.max(over[ARM])) > RANGE_TOL:
                         stop_range.append(i)
-                        k = int(np.argmax(over))
-                        v = float(over[k]) if k in GRIP else math.degrees(over[k])
-                        w = why.setdefault(("범위", names[k] + (" (q)" if k in GRIP else "")), [0, 0.0])
-                        w[0], w[1] = w[0] + 1, max(w[1], v)
+                        k = ARM[int(np.argmax(over[ARM]))]
+                        w = why.setdefault(("범위", names[k]), [0, 0.0])
+                        w[0], w[1] = w[0] + 1, max(w[1], math.degrees(float(over[k])))
+                    if float(np.max(over[GRIP])) > 0:
+                        grip_clip += 1
                     a_cl = np.clip(act, amin, amax)
                 cmd = a_cl[ARM]
                 if target is None:
@@ -264,7 +266,7 @@ def main():
             arm_deg = np.degrees(err[:, ARM])
             row = {"episode": e, "frames": len(rec), "arm_mean_deg": round(float(arm_deg.mean()), 2),
                    "arm_p95_deg": round(float(np.percentile(arm_deg, 95)), 2), "arm_max_deg": round(float(arm_deg.max()), 1),
-                   "grip_mean_q": round(float(err[:, GRIP].mean()), 3),
+                   "grip_mean_q": round(float(err[:, GRIP].mean()), 3), "grip_clipped": grip_clip,
                    "stop_range": len(stop_range), "stop_jump": len(stop_jump),
                    "jump_max_deg": round(math.degrees(max(jumps)), 1) if jumps else None,
                    "stop_frames": sorted(set(stop_range + stop_jump))[:12],
@@ -279,9 +281,10 @@ def main():
                                                              f" 프레임 {', '.join(map(str, row['stop_frames']))})")
             print(f"  ep {e:3d}  {row['frames']:5d} 프레임  팔 오차 평균 {row['arm_mean_deg']:5.2f}° · 95% {row['arm_p95_deg']:5.1f}° · 최대 {row['arm_max_deg']:5.1f}°"
                   f"  그리퍼 {row['grip_mean_q']:.3f}  추론 평균 {row['infer_ms_mean']} · 최대 {row['infer_ms_max']} ms"
-                  f"  한 틱 최대 {row['jump_max_deg']}°\n           실기라면 멈춤: {fs}", flush=True)
+                  f"  한 틱 최대 {row['jump_max_deg']}°\n           실기라면 멈춤: {fs}"
+                  + (f" · 그리퍼 범위로 자름 {grip_clip} 프레임 (멈춤 아님)" if grip_clip else ""), flush=True)
             if why:
-                print("           원인 관절: " + " · ".join(f"{kd} {jn} ×{c} (최대 {m:.2f}{'' if jn.endswith('(q)') else '°'}{' 넘음' if kd == '범위' else ''})"
+                print("           원인 관절: " + " · ".join(f"{kd} {jn} ×{c} (최대 {m:.2f}°{' 넘음' if kd == '범위' else ''})"
                                                      for (kd, jn), (c, m) in sorted(why.items(), key=lambda x: -x[1][0])), flush=True)
     finally:
         inf.close()
