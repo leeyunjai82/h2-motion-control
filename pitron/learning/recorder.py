@@ -31,6 +31,10 @@ from pitron.learning import camfit, formats
 EP_FORMAT = formats.DATASET_FORMAT
 FPS = formats.FPS
 JPEG_Q = 90
+STALE_IMG_S = 0.25     # 카메라 프레임이 이보다 오래되면 '멈춘 프레임' 으로 셈 (녹화 품질)
+MAX_GAP_WARN_S = 0.25  # 기록한 프레임 사이 간격이 이보다 크면 저장 화면에 경고 (30 Hz = 0.033 초)
+SKIP_WARN = 10         # 빠진 틱이 이보다 많으면 경고
+STALE_WARN = 10        # 멈춘 카메라 프레임이 이보다 많으면 경고
 DATA_DIR = paths.data_dir("datasets", legacy="gripper/data")   # data/datasets (git 제외)
 NAME_RE = formats.DATASET_NAME_RE
 EP_RE = formats.EPISODE_RE
@@ -241,22 +245,14 @@ class Recorder:
         self.n = 0
         self.last = None          # 마지막 저장 결과 (표시용)
         self.pending = None       # 녹화가 끝나고 저장/버리기 결정을 기다리는 에피소드 (요약 dict) — 결정 전에는 다음 녹화 안 함
+        self.saving = False       # 저장 중 (그동안 다음 녹화 · 두 번째 저장 안 됨)
+        self.q_stat = {"skipped": 0, "stale": 0, "max_gap_s": 0.0}
 
     # ----- 데이터셋 -----
     def ds_dir(self, name):
         if not NAME_RE.match(name or ""):
             raise ValueError("데이터셋 이름은 영문 · 숫자 · _ - 만 (1–40 자)")
         return os.path.join(self.data_dir, name)
-
-    def _set_last_ep(self, root, n):
-        """info.json last_ep 를 n 으로 (임시 파일 → 바꿔치기)."""
-        p = os.path.join(root, "info.json")
-        with open(p, encoding="utf-8") as f:
-            info = json.load(f)
-        info["last_ep"] = int(n)
-        with open(p + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(info, f, ensure_ascii=False, indent=1)
-        os.replace(p + ".tmp", p)
 
     def info(self, name):
         p = os.path.join(self.ds_dir(name), "info.json")
@@ -306,14 +302,12 @@ class Recorder:
 
     def set_task(self, name, task):
         """작업 설명 바꾸기 (lerobot/ 을 다시 만들게 됨)."""
-        inf = self.info(name)
-        if inf is None:
-            raise FileNotFoundError(name)
-        inf["task"] = str(task).strip()
-        p = os.path.join(self.ds_dir(name), "info.json")
-        with open(p + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(inf, f, ensure_ascii=False, indent=1)
-        os.replace(p + ".tmp", p)
+        with self.lk:                                    # 저장 (last_ep) 과 겹쳐 한쪽 변경이 사라지지 않게
+            inf = self.info(name)
+            if inf is None:
+                raise FileNotFoundError(name)
+            inf["task"] = str(task).strip()
+            self._write_json(os.path.join(self.ds_dir(name), "info.json"), inf)
 
     def check_cameras(self, name, cameras):
         """데이터셋 카메라 구성과 같은지. 새 데이터셋이면 None (처음 에피소드가 정함)."""
@@ -337,12 +331,15 @@ class Recorder:
                 raise RuntimeError("이미 녹화 중")
             if self.pending is not None:
                 raise RuntimeError("앞 에피소드 저장 / 버리기를 먼저 고르세요")
+            if self.saving:
+                raise RuntimeError("앞 에피소드 저장 중 — 잠시 뒤")
             err = self.check_cameras(name, cameras)
             if err:
                 raise ValueError(err)
             self.active = True
             self.n = 0
         self.buf = {"t": [], "state": [], "action": [], "tcp": [], "stage": [], "jpg": {k: [] for k in cameras}}
+        self.q_stat = {"skipped": 0, "stale": 0, "max_gap_s": 0.0}
         inf = self.info(name)
         self.fit = (inf.get("fit", "stretch") if inf else fit) or "stretch"
         self.task = (inf.get("task") if inf else task) or ""
@@ -366,6 +363,9 @@ class Recorder:
             except Exception as e:  # noqa: BLE001
                 print(f"[rec] 샘플 오류: {type(e).__name__}: {e}")
                 s = None
+            if s is None or not all(s["images"].get(k) is not None for k in self.cameras):
+                if self.n:                                     # 시작 뒤 빠진 틱 (값 · 영상 없음)
+                    self.q_stat["skipped"] += 1
             if s is not None and all(s["images"].get(k) is not None for k in self.cameras):
                 jp = {}
                 for k, c in self.cameras.items():
@@ -374,7 +374,13 @@ class Recorder:
                     ok, b = cv2.imencode(".jpg", img, enc)
                     jp[k] = b.tobytes() if ok else None
                 if all(v is not None for v in jp.values()):
-                    self.buf["t"].append(time.time() - self.t0)
+                    tnow = time.time() - self.t0
+                    if self.buf["t"]:
+                        self.q_stat["max_gap_s"] = max(self.q_stat["max_gap_s"], tnow - self.buf["t"][-1])
+                    ages = s.get("ages") or {}
+                    if any(float(ages.get(k, 0.0)) > STALE_IMG_S for k in self.cameras):
+                        self.q_stat["stale"] += 1                # 카메라 프레임이 오래됨 (멈춘 영상을 기록)
+                    self.buf["t"].append(tnow)
                     self.buf["state"].append(np.asarray(s["state"], np.float32))
                     self.buf["action"].append(np.asarray(s["action"], np.float32))
                     self.buf["tcp"].append(np.asarray(s["tcp"], np.float32))
@@ -397,69 +403,125 @@ class Recorder:
         n = len(self.buf["t"])
         self._fin = (bool(ok), result, dict(extra or {}))
         self.pending = {"n": n, "auto_ok": bool(ok), "result": result, "extra": dict(extra or {}),
-                        "duration_s": round(self.buf["t"][-1], 1) if n else 0.0, "dataset": self.name}
+                        "duration_s": round(self.buf["t"][-1], 1) if n else 0.0, "dataset": self.name,
+                        "quality": self.quality()}
         return self.pending
 
-    def decide(self, keep):
-        """pending 에피소드 → keep True 면 저장 (ok = True, 사람이 확인), False 면 버림. → 결과 dict"""
-        if self.pending is None:
-            raise RuntimeError("결정할 에피소드 없음")
-        auto_ok, result, extra = self._fin
-        p, self.pending = self.pending, None
-        if not keep:
-            self.buf = None
-            self.last = {"saved": False, "n": p["n"], "why": "버림 (사람이 결정)"}
-            return self.last
-        extra = dict(extra, auto_ok=auto_ok, reviewed=True)
-        return self.stop(True, result, extra, _done=True)
+    def quality(self):
+        """녹화 품질 — 빠진 틱 · 가장 큰 프레임 간격 · 오래된 카메라 프레임 수, 기준 넘으면 warn (저장 화면 경고)."""
+        q = dict(self.q_stat, max_gap_s=round(self.q_stat["max_gap_s"], 3))
+        w = []
+        if q["max_gap_s"] > MAX_GAP_WARN_S:
+            w.append(f"프레임 간격 최대 {q['max_gap_s']:.2f} 초")
+        if q["skipped"] > SKIP_WARN:
+            w.append(f"빠진 틱 {q['skipped']}")
+        if q["stale"] > STALE_WARN:
+            w.append(f"멈춘 카메라 프레임 {q['stale']}")
+        q["warn"] = " · ".join(w)
+        return q
 
-    def stop(self, ok, result, extra=None, keep=True, _done=False):
-        """녹화 끝 → 바로 저장 (keep False 면 버림). → 저장 정보 dict 또는 None. 웹 수집은 finish → decide 를 씀."""
-        if not _done:
+    def decide(self, keep):
+        """pending 에피소드 → keep True 면 저장 (ok = True, 사람이 확인), False 면 버림. → 결과 dict
+        저장이 끝날 때까지 pending 을 그대로 둠 (그동안 다음 녹화가 안 됨). 저장이 실패하면 pending 이 남아 다시 저장 · 버리기 가능."""
+        with self.lk:
+            if self.pending is None:
+                raise RuntimeError("결정할 에피소드 없음")
+            if self.saving:
+                raise RuntimeError("저장 중")
+            self.saving = True
+        try:
+            auto_ok, result, extra = self._fin
+            p = self.pending
+            if not keep:
+                self.buf = None
+                self.last = {"saved": False, "n": p["n"], "why": "버림 (사람이 결정)", "dataset": p["dataset"]}
+            else:
+                extra = dict(extra, auto_ok=auto_ok, reviewed=True)
+                self._save(self._snapshot(), True, result, extra)
             with self.lk:
-                if not self.active:
-                    return None
-                self.active = False
-            self.stop_evt.set()
-            self.th.join(timeout=3.0)
-        n = len(self.buf["t"])
-        if not keep or n < 2:
-            self.last = {"saved": False, "n": n, "why": "버림" if not keep else "프레임 부족"}
+                self.pending = None
             return self.last
-        root = self.ds_dir(self.name)
+        finally:
+            with self.lk:
+                self.saving = False
+
+    def _snapshot(self):
+        """저장에 쓸 값을 한 번에 떼어 냄 (저장 중 self.* 이 바뀌어도 섞이지 않게)."""
+        return {"buf": self.buf, "name": self.name, "cameras": dict(self.cameras), "state_names": list(self.state_names),
+                "meta0": dict(self.meta0), "fit": self.fit, "task": self.task, "quality": self.quality()}
+
+    def stop(self, ok, result, extra=None, keep=True):
+        """녹화 끝 → 바로 저장 (keep False 면 버림). → 저장 정보 dict 또는 None. 웹 수집은 finish → decide 를 씀."""
+        with self.lk:
+            if not self.active:
+                return None
+            self.active = False
+        self.stop_evt.set()
+        self.th.join(timeout=3.0)
+        snap = self._snapshot()
+        if not keep:
+            self.last = {"saved": False, "n": len(snap["buf"]["t"]), "why": "버림"}
+            return self.last
+        return self._save(snap, ok, result, extra)
+
+    def _save(self, snap, ok, result, extra):
+        """임시 폴더 (ep_XXXXXX.tmp — 목록 · 동기화에서 안 보임) 에 다 쓴 뒤 이름을 바꿈 → 반쯤 쓴 에피소드가 남지 않음."""
+        import shutil
+        buf, name = snap["buf"], snap["name"]
+        n = min(len(buf["t"]), len(buf["state"]), len(buf["action"]), len(buf["tcp"]), len(buf["stage"]),
+                *(len(buf["jpg"][k]) for k in snap["cameras"]))        # 녹화 스레드가 늦게 멈췄어도 길이를 맞춤
+        if n < 2:
+            self.last = {"saved": False, "n": n, "why": "프레임 부족", "dataset": name}
+            return self.last
+        root = self.ds_dir(name)
         ep_root = os.path.join(root, "episodes")
         os.makedirs(ep_root, exist_ok=True)
-        if self.info(self.name) is None:
-            with open(os.path.join(root, "info.json"), "w", encoding="utf-8") as f:
-                json.dump({"format": EP_FORMAT, "fps": FPS, "cameras": self.cameras, "fit": self.fit, "task": self.task,
-                           "state_names": self.state_names,
-                           "created": datetime.datetime.now().isoformat(timespec="seconds")}, f, ensure_ascii=False, indent=1)
-        # 번호는 다시 쓰지 않음: 지운 에피소드 번호를 다음 녹화가 받으면 지운 것이 되살아난 것처럼 보이고 (화면 · 브라우저 캐시),
-        #   LeRobot v3 동기화도 같은 이름을 비교함 (2026-12-04 사용자 보고). info.json last_ep = 지금까지 쓴 가장 큰 번호
-        info = self.info(self.name) or {}
-        ids = [int(m.group(1)) for m in (re.match(r"ep_(\d+)$", e) for e in os.listdir(ep_root)) if m]
-        last = max(ids + [int(info.get("last_ep") or 0)])
-        ep = f"ep_{last + 1:06d}"
+        with self.lk:                                                  # info.json 읽기 · 고치기 · 쓰기는 한 번에 하나
+            if self.info(name) is None:
+                self._write_json(os.path.join(root, "info.json"),
+                                 {"format": EP_FORMAT, "fps": FPS, "cameras": snap["cameras"], "fit": snap["fit"], "task": snap["task"],
+                                  "state_names": snap["state_names"], "created": datetime.datetime.now().isoformat(timespec="seconds")})
+            # 번호는 다시 쓰지 않음: 지운 에피소드 번호를 다음 녹화가 받으면 지운 것이 되살아난 것처럼 보이고 (화면 · 브라우저 캐시),
+            #   LeRobot v3 동기화도 같은 이름을 비교함 (2026-12-04 사용자 보고). info.json last_ep = 지금까지 쓴 가장 큰 번호
+            info = self.info(name) or {}
+            ids = [int(m.group(1)) for m in (re.match(r"ep_(\d+)(\.tmp)?$", e) for e in os.listdir(ep_root)) if m]
+            last = max(ids + [int(info.get("last_ep") or 0)])
+            ep = f"ep_{last + 1:06d}"
+            info["last_ep"] = last + 1
+            self._write_json(os.path.join(root, "info.json"), info)
         d = os.path.join(ep_root, ep)
-        os.makedirs(d)
-        self._set_last_ep(root, last + 1)
-        arrs = {"t": np.asarray(self.buf["t"], np.float64), "state": np.stack(self.buf["state"]),
-                "action": np.stack(self.buf["action"]), "tcp": np.stack(self.buf["tcp"]),
-                "stage": np.asarray(self.buf["stage"], np.int16)}
-        for k in self.cameras:
-            bl = self.buf["jpg"][k]
-            off = np.zeros(len(bl) + 1, np.int64)
-            off[1:] = np.cumsum([len(b) for b in bl])
-            arrs[f"jpeg_{k}"] = np.frombuffer(b"".join(bl), np.uint8)
-            arrs[f"jpeg_off_{k}"] = off
-        np.savez(os.path.join(d, "episode.npz"), **arrs)
-        meta = {"format": EP_FORMAT, "ok": bool(ok), "result": result, "fps": FPS, "n": n,
-                "duration_s": round(float(arrs["t"][-1]), 2), "cameras": self.cameras, "state_names": self.state_names,
-                "created": datetime.datetime.now().isoformat(timespec="seconds"), **self.meta0, **(extra or {})}
-        with open(os.path.join(d, "meta.json"), "w", encoding="utf-8") as f:
-            json.dump(meta, f, ensure_ascii=False, indent=1, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
-        self.last = {"saved": True, "episode": ep, "n": n, "ok": bool(ok), "mb": round(sum(a.nbytes for a in arrs.values()) / 1e6, 1)}
+        tmp = d + ".tmp"
+        try:
+            os.makedirs(tmp)
+            arrs = {"t": np.asarray(buf["t"][:n], np.float64), "state": np.stack(buf["state"][:n]),
+                    "action": np.stack(buf["action"][:n]), "tcp": np.stack(buf["tcp"][:n]),
+                    "stage": np.asarray(buf["stage"][:n], np.int16)}
+            for k in snap["cameras"]:
+                bl = buf["jpg"][k][:n]
+                off = np.zeros(len(bl) + 1, np.int64)
+                off[1:] = np.cumsum([len(b) for b in bl])
+                arrs[f"jpeg_{k}"] = np.frombuffer(b"".join(bl), np.uint8)
+                arrs[f"jpeg_off_{k}"] = off
+            np.savez(os.path.join(tmp, "episode.npz"), **arrs)
+            meta = {"format": EP_FORMAT, "ok": bool(ok), "result": result, "fps": FPS, "n": n,
+                    "duration_s": round(float(arrs["t"][-1]), 2), "cameras": snap["cameras"], "state_names": snap["state_names"],
+                    "created": datetime.datetime.now().isoformat(timespec="seconds"), "quality": snap["quality"],
+                    **snap["meta0"], **(extra or {})}
+            with open(os.path.join(tmp, "meta.json"), "w", encoding="utf-8") as f:
+                json.dump(meta, f, ensure_ascii=False, indent=1, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
+            os.replace(tmp, d)
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+        self.last = {"saved": True, "episode": ep, "n": n, "ok": bool(ok), "dataset": name,
+                     "mb": round(sum(a.nbytes for a in arrs.values()) / 1e6, 1)}
         return self.last
+
+    @staticmethod
+    def _write_json(p, obj):
+        with open(p + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False, indent=1)
+        os.replace(p + ".tmp", p)
 
     # ----- 에피소드 보기 (수집 화면) -----
     def episodes(self, name):
@@ -551,12 +613,29 @@ class Recorder:
         src = os.path.join(self.ds_dir(name), "lerobot")
         if not os.path.isfile(os.path.join(src, "meta", "info.json")):
             raise FileNotFoundError(f"{name}: LeRobot v3 없음 (성공 에피소드 0 또는 변환 전)")
+        import fcntl
+        import tempfile
         path = os.path.join(self.data_dir, f"{name}_lerobot.zip")
-        tmp = path + ".tmp"
-        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
-            for r, _, fs in os.walk(src):
-                for fn in sorted(fs):
-                    full = os.path.join(r, fn)
-                    z.write(full, os.path.join(name, os.path.relpath(full, src)))
-        os.replace(tmp, path)
+        fd, tmp = tempfile.mkstemp(prefix=f".{name}_lerobot.", suffix=".zip.tmp", dir=self.data_dir)   # 요청마다 다른 임시 파일
+        os.close(fd)
+        lock = open(os.path.join(self.ds_dir(name), ".lerobot.lock"), "a")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH)             # 묶는 동안 v3 변환 (LOCK_EX) 이 lerobot/ 을 바꾸지 못하게
+            if not os.path.isfile(os.path.join(src, "meta", "info.json")):
+                raise FileNotFoundError(f"{name}: LeRobot v3 없음 (변환 중 지워짐)")
+            with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
+                for r, _, fs in os.walk(src):
+                    for fn in sorted(fs):
+                        full = os.path.join(r, fn)
+                        z.write(full, os.path.join(name, os.path.relpath(full, src)))
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            lock.close()
         return path

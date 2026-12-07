@@ -175,7 +175,7 @@ def main():
     why = run(a.sec)
     print(f"  참고  (시험 아님) 안전 기준 그대로 {a.sec:.0f} 초 돌려 봄 → {why}\n"
           "        가짜 회색 영상이라 정책 출력이 튈 수 있음 — 실제 영상에서 어떤지는 이 점검으로 모름", flush=True)
-    print("  ── 3 ~ 12: 일부러 위험한 상황을 만들어 안전 장치가 멈추는지 (거부하는지) 봄 — 멈춰야 PASS", flush=True)
+    print("  ── 3 ~ 14: 일부러 위험한 상황을 만들어 안전 장치가 멈추는지 (거부하는지) 봄 — 멈춰야 PASS", flush=True)
 
     # 3 NaN
     only()
@@ -281,6 +281,37 @@ def main():
     result("11 테이블 안 잼 → 경고 (시작은 됨)", not any("테이블" in b for b in bad) and any("테이블" in w for w in wn),
            "; ".join(w for w in wn if "테이블" in w)[:120])
     r.table_plane = TABLE_OK
+    # 13 그리퍼 상태 끊김 — 0.5 초 뒤부터 왼손 그리퍼 상태가 안 옴 → 멈추고, 그 뒤 그리퍼 명령 없음 (조임 제한을 못 쓰므로)
+    only()
+    R.policy.act = lambda *x, **k: (st16.copy(), 1.0)
+    real_state, cut = r.grip.state, {"t": None}
+    r.grip.state = lambda s: None if (cut["t"] and s == "left") else real_state(s)
+    grip_log.clear()
+    arm.reset()
+    R.start()
+    time.sleep(0.5)
+    cut["t"] = time.time()
+    n_before = len(grip_log)
+    t = time.time()
+    while R.running() and time.time() - t < 3:
+        time.sleep(0.05)
+    if R.running():
+        R.stop()
+    R.th.join(30)
+    why = R.state.get("why_end", "")
+    after = [g for g in grip_log[n_before:] if g[0] == "left"]
+    r.grip.state = real_state
+    result("13 그리퍼 상태 끊김 → 멈춤 · 그 손 그리퍼 명령 없음", ("그리퍼" in why or "실측" in why) and not after,
+           f"{why} · 끊긴 뒤 왼손 그리퍼 명령 {len(after)}")
+    # 14 카메라 멈춤 — 손목 카메라 프레임이 1 초 전 것 (마지막 프레임이 남아 있음) → 추론하지 않고 멈춤
+    only()
+    R.policy.act = real_act
+    real_wrist = r.wrist.frame
+    r.wrist.frame = lambda n: (np.full((480, 640, 3), 90, np.uint8), time.time() - 1.0)
+    why = run(3, stop=False)
+    r.wrist.frame = real_wrist
+    result("14 카메라 멈춤 (오래된 프레임) → 멈춤", "카메라" in why, why)
+    ensure_alive()
     # 12 추론 무응답 — 답을 안 주는 추론 흉내
     only()
     R.policy.act = lambda *x, **k: (time.sleep(30), None)[1]

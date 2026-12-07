@@ -89,10 +89,11 @@ HEAD_STALE_S = 3.0  # 머리는 이만큼까지 봐 줌 — 손 목표는 '머�
                     #   위험한 것은 손 값만 멈추고 머리는 움직일 때 (2026-12-03 사고) — 그건 손 STALE_S 가 잡음.
                     #   2026-12-07 실기: 연결은 그대로인데 '머리 값 멈춤 0.5s' 로 양손이 41 번 멈춤 (고개를 멈추고 물건을 볼 때)
 REARM_AUTO_S = 3.0  # 값 멈춤 · 추적 잃음이 이 시간 안에 풀리고 위치가 튀지 않았으면 그립을 다시 안 잡아도 이어서 따라감
+REARM_AUTO_M = 0.05 # 그때 손 · 머리가 멈춘 자리에서 이 거리 안일 때만 (멀리 옮겨졌으면 그립을 다시 잡아야 함)
                     #   (튐 · 오래 끊김 · 새 세션은 지금처럼 그립을 놓았다 다시 눌러야 함)
 JUMP_M = {"head": 0.15, "left": 0.30, "right": 0.30}   # 루프 한 번 사이 위치 변화 상한 [m] (30 Hz 에서 머리 4.5 m/s · 손 9 m/s) — 넘으면 끊김과 같이 다시 잡기
 LAT_EVERY_S = 10.0    # 지연 통계 로그 간격 [s] (VR 조작 중)
-JUMP_LATE_MAX = 3.0   # 루프가 늦으면 늦은 만큼 JUMP_M 을 늘림 — 최대 3 배 (2026-12-04 실기: 양손 동시 '끊김' 이 잦음 — 응답 지연으로 의심)
+JUMP_LATE_MAX = 1.5   # 루프가 늦으면 늦은 만큼 JUMP_M 을 늘림 — 최대 1.5 배 (손 0.45 m · 머리 0.225 m). 더 늘리면 순간 튐을 놓침
 
 def compose(head, wl, wr, banner):
     """머리 카메라 640×480 + 아래 왼쪽 · 오른쪽에 손목 카메라 (220×165). 없으면 안내 글자."""
@@ -339,7 +340,7 @@ def main():
             nm = "왼" if sd == "left" else "오른"
             if not (ready and ok[sd]) or jump[sd]:
                 if armed[sd] and sess["active"]:
-                    lost[sd] = {"t": t_now, "jump": bool(jump[sd])}
+                    lost[sd] = {"t": t_now, "jump": bool(jump[sd]), "p": {k: prev_p[k].copy() for k in ("head", sd) if prev_p[k] is not None}}
                     print(f"[xr] {nm}손 멈춤 ({lost_why(sd)}) — " + ("그립을 놓았다 다시 눌러야 움직임" if jump[sd] else
                           f"{REARM_AUTO_S:.0f} 초 안에 값이 다시 들어오면 이어서 따라감"), flush=True)
                 if jump[sd] and lost.get(sd):
@@ -349,9 +350,14 @@ def main():
                 armed[sd] = True                      # 놓은 것을 봤음 → 다음 누름부터 따라감
                 lost[sd] = None
             elif lost.get(sd) and not lost[sd]["jump"] and t_now - lost[sd]["t"] <= REARM_AUTO_S and sess["active"]:
-                armed[sd] = True                      # 짧은 값 멈춤 · 추적 잃음이 튐 없이 풀림 → 그립을 쥔 채로 이어서 따라감
-                print(f"[xr] {nm}손 다시 따라감 ({t_now - lost[sd]['t']:.1f}s 뒤 · 튐 없음)", flush=True)
-                lost[sd] = None
+                far = max([float(np.linalg.norm(prev_p[k] - p0)) for k, p0 in lost[sd]["p"].items() if prev_p[k] is not None] or [0.0])
+                if far <= REARM_AUTO_M:
+                    armed[sd] = True                  # 짧은 값 멈춤 · 추적 잃음이 튐 없이, 멈춘 자리 근처에서 풀림 → 그립을 쥔 채로 이어서 따라감
+                    print(f"[xr] {nm}손 다시 따라감 ({t_now - lost[sd]['t']:.1f}s 뒤 · 멈춘 자리에서 {far * 100:.0f} cm)", flush=True)
+                    lost[sd] = None
+                else:
+                    lost[sd]["jump"] = True           # 멈춘 사이 멀리 옮겨짐 → 그립을 놓았다 다시 눌러야 함
+                    print(f"[xr] {nm}손 멈춘 사이 {far * 100:.0f} cm 옮겨짐 — 그립을 놓았다 다시 눌러야 움직임", flush=True)
         live["input"] = ready
         if real and sess["active"] and not ready:
             # Quest 입력이 아직 없음 (VR 안 들어감 · 화면 꺼짐) — 그 자리 유지 명령만 보내 세션을 살려 둠 (팔은 안 움직임)

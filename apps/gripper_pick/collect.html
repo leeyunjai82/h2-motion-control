@@ -524,7 +524,8 @@ function render() {
     const p = r.pending, ex = p.extra || {};
     $("pinfo").innerHTML = `${p.n} 프레임 · ${p.duration_s} 초 · 쓴 손 <b>${SIDE_KO[ex.side] || ex.side || "-"}</b>` +
       (ex.why ? ` · <span class="sub">${ex.why}</span>` : "") + (ex.home ? ` · <span class="${/끝$/.test(ex.home) ? "sub" : "warn"}">${ex.home}</span>` : "") +
-      (ex.side === "both" ? `<br><span class="warn">양손이 다 움직임 (한 손만 쓰는 규칙이면 버리기)</span>` : "");
+      (ex.side === "both" ? `<br><span class="warn">양손이 다 움직임 (한 손만 쓰는 규칙이면 버리기)</span>` : "") +
+      (p.quality && p.quality.warn ? `<br><span class="warn">⚠ 녹화 끊김: ${p.quality.warn} — 영상 · 관절이 시간상 끊겼을 수 있음 (버리기 권장)</span>` : "");
   }
   // 위 상태 칩 · 로봇
   const armOk = st.arm === "ok";

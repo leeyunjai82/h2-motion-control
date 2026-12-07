@@ -484,7 +484,7 @@
     "② 실기 전 점검 — 로봇 없이 · 고른 모델 · 장치로": "② Pre-run checks — no robot · with the chosen model · device",
     "③ 시작": "③ Start",
     "안전 점검": "Safety check",
-    "멈춤 장치 12 항목 · 가짜 팔": "12 stop-guard items · fake arm",
+    "멈춤 장치 14 항목 · 가짜 팔": "14 stop-guard items · fake arm",
     "오프라인 평가": "Offline evaluation",
     "데이터셋 5 에피소드와 비교": "Compare with 5 dataset episodes",
     "점검 중지": "Stop check",
@@ -1278,6 +1278,7 @@
   const RULES = [
     [/^VR 손 멈춤 요약 — (.+)$/, (m, a) => `VR hand stops — ${a.replace(/ 번/g, '×')}`],
     [/^관절 최대 (\S+) rad\/s$/, 'joint max $1 rad/s'],
+    [/^⚠ 녹화 끊김: (.+) — 영상 · 관절이 시간상 끊겼을 수 있음 \(버리기 권장\)$/, (m, a) => `⚠ recording gaps: ${a.replace(/프레임 간격 최대 (\S+) 초/, 'max frame gap $1 s').replace(/빠진 틱 (\d+)/, 'skipped ticks $1').replace(/멈춘 카메라 프레임 (\d+)/, 'stale camera frames $1')} — video · joints may be broken in time (discard recommended)`],
     [/^관절 속도 (\S+) rad\/s — 빠름\. 팔이 사람 손을 빨리 따라와 멈출 여유가 줄어듭니다\.\n팔 주변을 비우고 \[정지\] 를 바로 누를 수 있습니까\?$/, 'Joint speed $1 rad/s — fast. The arm follows the hand quickly, leaving less room to stop.\nIs the area around the arms clear and can you press [Stop] right away?'],
     [/^몸통 (\S+) cm \((.+) ↔ (.+)\)$/, (m, a, b, c) => `torso ${a} cm (${X(b)} ↔ ${X(c)})`],
     [/^몸통 (\S+) cm \((.+)\)$/, (m, a, b) => `torso ${a} cm (${X(b)})`],

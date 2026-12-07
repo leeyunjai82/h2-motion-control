@@ -14,6 +14,7 @@ import json
 import math
 import os
 import sys
+import threading
 import time
 import urllib.request
 
@@ -364,6 +365,17 @@ def q_for_gap(mm):
 
 
 # ---------------- 모델 ----------------
+def _locked(fn):
+    """Model 메서드를 self._lk 안에서 — FK 를 하고 d.oMi / oMf 를 읽는 사이에 다른 스레드가 같은 Data 로 FK 를 덮어쓰지 않게."""
+    import functools
+
+    @functools.wraps(fn)
+    def w(self, *a, **k):
+        with self._lk:
+            return fn(self, *a, **k)
+    return w
+
+
 class Model:
     def __init__(self):
         full = pin.buildModelFromUrdf(robot_env.URDF_PATH)
@@ -381,6 +393,7 @@ class Model:
         if m.nq != 14 or sorted(self.q_slot) != list(range(14)) or any(len(v) != 7 for v in self.idx.values()):
             sys.exit(f"[pick] 축소 모델이 팔 14 축이 아님 (nq {m.nq})")
         self.m, self.d = m, m.createData()
+        self._lk = threading.RLock()     # pinocchio Data (self.d) 를 여러 스레드가 같이 쓰지 않게 — 화면 · 녹화 · 경로 검사가 같은 모델을 씀
         self.lo, self.hi = m.lowerPositionLimit.copy(), m.upperPositionLimit.copy()
 
     def to_model(self, q_ctrl):
@@ -391,10 +404,12 @@ class Model:
         q[self.q_slot] = qm
         return q
 
+    @_locked
     def tcp(self, qm, side):
         pin.framesForwardKinematics(self.m, self.d, qm)
         return self.d.oMf[self.fid[side]].copy()
 
+    @_locked
     def ik(self, qm0, side, p, R, iters=300):
         """그 팔 7 축만 (감쇠 최소제곱 + 관절 한계). → (qm, 위치 오차 m, 회전 오차 rad)"""
         m, d, f, ix = self.m, self.d, self.fid[side], self.idx[side]
@@ -412,6 +427,7 @@ class Model:
         M = self.tcp(qm, side)
         return qm, float(np.linalg.norm(p - M.translation)), float(np.linalg.norm(pin.log3(R @ M.rotation.T)))
 
+    @_locked
     def body_gap(self, qm, side):
         """몸 앞 영역(|y| < body_half_y, z > body_z_min) 에 있는 팔꿈치 · 손목 · 그리퍼 겉 점의 x − 몸통 앞면 x [m]. 없으면 None."""
         pin.forwardKinematics(self.m, self.d, qm)
@@ -421,6 +437,7 @@ class Model:
         xs = [p[0] for p in pts if abs(p[1]) < float(P["body_half_y"]) and p[2] > float(P["body_z_min"])]
         return (min(xs) - float(P["body_front_x"])) if xs else None
 
+    @_locked
     def surf_pts(self, qm, side):
         """그 팔 겉면 점 (pelvis) — 팔꿈치 · 손목 메시 정점 · 어댑터 + 그리퍼 겉 상자 꼭짓점."""
         pin.forwardKinematics(self.m, self.d, qm)
@@ -431,6 +448,7 @@ class Model:
             pts.append(v @ M.rotation.T + M.translation)
         return np.vstack(pts)
 
+    @_locked
     def table_low(self, qm, side, plane, x_min):
         """테이블 평면 (z = a + b·x + c·y) 위 높이 중 가장 낮은 값 [m] — 그 팔 겉면 (그리퍼 · 손목 · 팔꿈치) 중 x > x_min 인 점만.
         앞에 점이 없으면 None. 그리퍼만 보면 손목 · 팔꿈치가 더 낮게 내려가 테이블에 닿는 것을 못 잡음."""
@@ -440,6 +458,7 @@ class Model:
             return None
         return float(np.min(p[:, 2] - (plane[0] + plane[1] * p[:, 0] + plane[2] * p[:, 1])))
 
+    @_locked
     def arm_back(self, qm, side):
         """VR · 정책 뒤 한계용: 그 팔 겉면 가장 뒤 x [m, pelvis]."""
         return float(self.surf_pts(qm, side)[:, 0].min())
@@ -458,6 +477,7 @@ class Model:
             return "허리 · 엉덩이"
         return "몸통 옆" if y >= 0.09 and x < 0.10 else "몸통 앞"
 
+    @_locked
     def body_clear(self, qm, side, detail=False):
         """VR · 정책 · 스크립트 경로용: 그 팔 겉면 ↔ 몸 겉면 (BODY_FIELD) 실제 3D 거리의 아래 값 [m]. BODY_CAP 넘으면 BODY_CAP 근처.
         detail=True → (값, 부위, 그 점 pelvis xyz)."""
@@ -482,6 +502,7 @@ class Model:
         name = {"elbow": "팔꿈치", "wrist_roll": "손목", "wrist_pitch": "손목", "wrist_yaw": "손목 · 그리퍼"}
         return best, (name.get(where[0], where[0]) if where else ""), (None if where is None else where[1])
 
+    @_locked
     def arm_clear(self, qm, detail=False):
         """VR · 정책용: 왼팔 ↔ 오른팔 겉면 사이 거리의 아래 값 [m] (구 묶음 ARM_SPH). 겹치면 음수.
         ARM_CAP 보다 가까우면 구 묶음 그대로의 값, 멀면 그보다 작거나 같은 값 (판단 기준은 최대 0.10 이라 결과는 같음).
@@ -519,6 +540,7 @@ class Model:
                 pair = f"왼 {nm[labels['left'][ka][ij[0]]]} ↔ 오른 {nm[labels['right'][kb][ij[1]]]}"
         return (best, pair) if detail else best
 
+    @_locked
     def lowest(self, qm, side):
         """그리퍼 겉 점 중 가장 낮은 z (pelvis)."""
         M = self.tcp(qm, side)

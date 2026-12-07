@@ -373,8 +373,8 @@ class Runner:
             self.rec_name = os.environ["PICK_REC_NAME"]
         self.rec_new = {"size": "320x240", "fit": "crop", "task": "pick up the object and put it in the bin"}   # 새 데이터셋 설정
         self.v3 = lerobot_env.SyncWorker(self.rec.data_dir, log=print)   # 수집 원본 → lerobot/ (LeRobot v3)
-        for d in self.rec.datasets():                                     # 켤 때 한 번: 예전 데이터셋도 v3 로 맞춤
-            if d["ok"] and d.get("v3") != d["ok"]:
+        for d in self.rec.datasets():                                     # 켤 때 한 번: 모든 데이터셋을 v3 와 맞춤
+            if d["ok"] or d.get("v3"):                                    #   (개수가 같아도 내용이 다를 수 있음 — 바뀐 게 없으면 바로 끝남)
                 self.v3.want(d["name"])
         self.stage_idx = 0              # 녹화 stage (실행 순서 번호, 0 = 시작 전)
         self.pol = pol.PolicyRunner(self, pc)   # ACT 정책 실행
@@ -569,18 +569,20 @@ class Runner:
         gl, gr = g.get("left") or {}, g.get("right") or {}
         if q is None or cmd is None or None in (gl.get("q"), gr.get("q"), gl.get("goal"), gr.get("goal")):
             return None
-        img, _ = self.cam.frame()
+        img, t_img = self.cam.frame()
         if img is None:
             return None
-        images = {"body": img}
+        now = time.time()
+        images, ages = {"body": img}, {"body": now - t_img if t_img else 0.0}     # 프레임 나이 — 녹화 품질 (멈춘 영상)
         if self.wrist:
             for n in self.wrist.names():
-                images[n] = self.wrist.frame(n)[0]
+                images[n], t_w = self.wrist.frame(n)
+                ages[n] = now - t_w if t_w else 0.0
         qm = self.mdl.to_model(q)
         tcp = np.r_[self.mdl.tcp(qm, "left").translation, self.mdl.tcp(qm, "right").translation]
         state = np.r_[q[:7], gl["q"], q[7:], gr["q"]]
         action = np.r_[cmd[:7], gl["goal"], cmd[7:], gr["goal"]]
-        return {"state": state, "action": action, "tcp": tcp, "stage": self.stage_idx, "images": images}
+        return {"state": state, "action": action, "tcp": tcp, "stage": self.stage_idx, "images": images, "ages": ages}
 
     @staticmethod
     def rec_state_names():
@@ -1105,7 +1107,7 @@ def make_app(r: Runner):
             raise HTTPException(409, str(e))
         r.say(f"에피소드 저장 {res.get('episode')} ({res.get('n')} 프레임, {res.get('mb')} MB)" if res.get("saved") else "에피소드 버림")
         if res.get("saved"):
-            r.v3.want(r.rec_name)
+            r.v3.want(res.get("dataset") or r.rec_name)         # 저장한 데이터셋 (그 사이 화면에서 바꿨어도)
         r._jsonl({"rec": res})
         return res
 

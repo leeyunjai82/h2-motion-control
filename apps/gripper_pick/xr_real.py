@@ -174,6 +174,7 @@ class XRTeleop:
             self.hands = {s: {"state": "대기 (그립을 누르면 따라감)", "reason": "", "level": "idle"} for s in pc.SIDES}
             self.n, self.t_last = 0, time.time()
             self.epoch += 1
+            r.stop_evt.clear()             # 예전 [정지] 가 남아 이번 세션 [■ 끝] 복귀를 막지 않게 — 이 세션 중 누른 [정지] 만 봄
             self.active = True
             self.no_table = bool(no_table)
             self.msg = f"VR 조작 중 (관절 {self.max_vel:.2f} rad/s" + (", 테이블 검사 끔)" if self.no_table else ")")
@@ -209,8 +210,8 @@ class XRTeleop:
         with self.lk:
             if not self.active:
                 return False
-            if go_home:
-                r.stop_evt.clear()           # 복귀 전에 지움 — 이 뒤에 누른 [정지] 는 복귀를 멈춤 (복귀 직전에 지워서 정지가 사라지지 않게)
+            if go_home and r.stop_evt.is_set():
+                go_home = False              # [■ 끝] 과 [정지] 가 겹침 — 정지가 이김 (복귀 안 함, 정지 신호도 그대로 둠)
             self.active = False
             tok, self.tok = self.tok, None
             self.msg = f"꺼짐 — {why}"

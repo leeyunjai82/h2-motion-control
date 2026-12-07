@@ -326,6 +326,8 @@ class FsmCtl:
                 return
             self.last_sent = target
             self.result = (True, f"FSM {target} {FSM_NAME.get(target, '')} 전송 완료")
+            if target == FSM_DAMP:
+                PARK_ABORT.set()              # 진행 중인 팔 정리 ([정지] · [종료]) 를 그만둠 — 힘이 빠진 팔을 옮기지 않음
             if target == FSM_DAMP and robot_running_fn():
                 # Damp 뒤에도 팔 서버가 목표를 쥐고 있으면 다음에 설 때 팔이 그 자세로 감 → 실기 기능을 팔 안 움직이고 정지 (제어권 반납)
                 self.log("Damp — 실행 중인 실기 기능 정지 (팔은 움직이지 않음, 팔 서버 제어권 반납)")
@@ -802,6 +804,7 @@ def _launch(m, env=None):
 
 
 def _replace_and_launch(m, cs, env=None):
+    handed = False                     # 그리퍼 실기 준비 (_prep_and_start) 로 넘겼는지 — 넘겼으면 그쪽이 PREP 을 풂
     try:
         if cs and not stop_conflicts(cs):
             _say("❌ 떠 있던 것을 다 끄지 못해 시작 안 함")
@@ -814,11 +817,14 @@ def _replace_and_launch(m, cs, env=None):
             if cur is not None and cur != FSM_RUN:
                 _say(f"❌ FSM {cur} — {FSM_RUN} 에서만 시작 (정지 중 FSM 이 바뀜?)")
                 return
+        CUR_MODE["m"] = m              # 앞 실행을 다 끈 뒤에 새 모드로 (끄는 동안은 앞 모드 기준으로 팔 정리 · 실기 판단)
+        PARK_ABORT.clear()
+        handed = bool(m.get("gripper") and m["real"])
         _launch(m, env or {})
     except Exception as e:  # noqa: BLE001
         _say(f"❌ 시작 못 함: {e}")
     finally:
-        if not (m.get("gripper") and m["real"]):
+        if not handed:                 # 중간에 그만둔 경우도 (취소 · 정지 실패 · FSM 바뀜) 준비 상태를 풂 — 안 풀면 런처가 갇힘
             PREP.update(on=False, cancel=False)
 
 
@@ -845,7 +851,8 @@ def start_mode(mid, replace=False, env=None):
     cs = find_conflicts()
     if cs and not replace:
         raise HTTPException(409, {"conflicts": cs, "msg": "이미 떠 있는 것이 있음 — 끄고 시작할지 확인"})
-    CUR_MODE["m"] = m
+    if not job.running():
+        CUR_MODE["m"] = m              # 끌 것이 없으면 바로 (준비 중에도 새 모드로 실기 판단). 있으면 끈 뒤에 (_replace_and_launch)
     SEQ.update(msg="", ok=None)
     job.lines.clear()
     job.label, job.rc, job.started, job.ended = f"{m['app_title']} · {m['label']} (준비 중)", None, time.time(), 0.0
@@ -870,6 +877,17 @@ def park_arms(log):
     m = CUR_MODE["m"]
     if not (job.running() and m):                          # 가상 (가짜 로봇) 도 같은 순서 — 실기 전에 가상으로 확인할 수 있게
         return True, ""
+    if m["real"] and (PARK_ABORT.is_set() or fsm.cur == FSM_DAMP):
+        return False, "Damp — 힘이 빠진 팔은 옮기지 않음"
+
+    def aborted():                                         # 팔 정리 중 Damp → 잡기 웹 동작을 멈추고 그만둠
+        if not (m["real"] and PARK_ABORT.is_set()):         # 가상 (가짜 로봇) 은 Damp 와 상관없음
+            return False
+        try:
+            _http("pick_web", "/api/stop", {})
+        except Exception:  # noqa: BLE001
+            pass
+        return True
     try:
         if m.get("gripper"):
             st = _http("pick_web", "/api/state")
@@ -885,6 +903,8 @@ def park_arms(log):
             else:
                 return False, "정책 · VR 조작이 멈추지 않음"
             for side in ("right", "left"):
+                if aborted():
+                    return False, "Damp — 팔 정리 그만둠"
                 log(f"팔 기본 자세로 ({'오른팔' if side == 'right' else '왼팔'}) …")
                 try:
                     _http("pick_web", "/api/pose", {"side": side, "which": "default", "confirm": True}, timeout=10)
@@ -894,6 +914,8 @@ def park_arms(log):
                     return False, f"{side}: {why}"
                 for _ in range(200):                                # 그 팔이 끝날 때까지 (최대 60 초)
                     time.sleep(0.3)
+                    if aborted():
+                        return False, "Damp — 팔 정리 그만둠"
                     st = _http("pick_web", "/api/state")
                     if not st.get("busy"):
                         if st.get("phase") == "stopped":
@@ -911,12 +933,20 @@ def park_arms(log):
     return True, ""
 
 
-PARKED = {"done": False}      # 종료 순서에서 이미 팔을 내렸으면 정지에서 다시 안 함
+PARKED = {"done": False}      # 종료 순서에서 이미 팔을 내렸으면 정지에서 다시 안 함 (stop_job 이 읽자마자 지움)
+STOP_LK = threading.Lock()    # 정지 (팔 정리 → 반납) 는 한 번에 하나 — [정지] 두 번 · [정지] 뒤 [종료] 가 팔 정리 중에 강제 반납하지 않게
+PARK_ABORT = threading.Event()  # Damp 가 들어오면 진행 중인 팔 정리를 그만둠 (힘이 빠진 팔을 옮기지 않음)
 
 
 def stop_job(in_prep=False, park=True):
     """bash 에만 SIGTERM → 각 start 스크립트의 trap cleanup (Ctrl+C 와 같은 종료 순서). → 정상 종료 여부
     실기면 먼저 팔을 기본 자세로 (park_arms) — 못 가면 알리고 지금 자세로 반납. park=False (Damp 뒤) = 팔을 움직이지 않고 반납."""
+    parked, PARKED["done"] = PARKED["done"], False      # 읽자마자 지움 — 남아서 다음 정지 때 팔 정리를 건너뛰지 않게
+    with STOP_LK:
+        return _stop_job(in_prep, park and not parked)
+
+
+def _stop_job(in_prep, park):
     if PREP["on"] and not in_prep:
         PREP["cancel"] = True
         for _ in range(200):
@@ -927,11 +957,10 @@ def stop_job(in_prep=False, park=True):
     if p is None or p.poll() is not None:
         dex1_stop()
         return True
-    if park and not PARKED["done"]:
+    if park:
         ok, why = park_arms(_say)
         if not ok:
             _say(f"⚠️ 팔을 기본 자세로 못 내림 ({why}) — 지금 자세로 제어권 반납")
-    PARKED["done"] = False
     p.send_signal(signal.SIGTERM)
     try:
         p.wait(ROBOT_STOP_WAIT)
@@ -1551,6 +1580,10 @@ def app_start(mid: str, replace: bool = False, rec_name: str = ""):
 def app_stop():
     if not busy():
         return {"ok": True, "already": True}
+    if SEQ["busy"]:
+        raise HTTPException(409, "종료 진행 중 — 끝날 때까지 기다리기 (급하면 Damp)")
+    if STOP_LK.locked():
+        return {"ok": True, "already": "정지 중"}       # 두 번째 [정지] — 진행 중인 팔 정리를 그대로 둠
     threading.Thread(target=stop_job, daemon=True).start()
     return {"ok": True}
 
@@ -1559,6 +1592,8 @@ def app_stop():
 def shutdown():
     if SEQ["busy"]:
         raise HTTPException(409, "종료 진행 중")
+    if STOP_LK.locked():
+        raise HTTPException(409, "정지 진행 중 — 끝난 뒤 [종료]")
     SEQ.update(busy=True, msg="시작", ok=None)
     threading.Thread(target=_shutdown, daemon=True).start()
     return {"ok": True}
@@ -1824,7 +1859,7 @@ button.big{padding:16px 10px;font-size:15px}
           <label class="fl">추론 장치<select id="inf-dev"><option>CPU</option><option>NPU</option><option>GPU</option></select></label>
           <div class="fx" id="inf-x"></div>
           <div class="fsec">② 실기 전 점검 — 로봇 없이 · 고른 모델 · 장치로</div>
-          <div class="row"><button class="ok2 sm" id="tl-safety" onclick="toolRun('safety')" style="flex:1">안전 점검<small>멈춤 장치 12 항목 · 가짜 팔</small></button>
+          <div class="row"><button class="ok2 sm" id="tl-safety" onclick="toolRun('safety')" style="flex:1">안전 점검<small>멈춤 장치 14 항목 · 가짜 팔</small></button>
             <button class="ok2 sm" id="tl-eval" onclick="toolRun('eval')" style="flex:1">오프라인 평가<small>데이터셋 5 에피소드와 비교</small></button>
             <button class="st sm" id="tl-stop" onclick="toolStop()" style="display:none">점검 중지</button></div>
           <div class="state" id="tl-s">아직 안 함</div>

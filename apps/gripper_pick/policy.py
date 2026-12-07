@@ -45,6 +45,7 @@ STATE_DIM = 16
 # 모델 state · action 16 → 팔 14 (제어 순서) · 그리퍼: (손, 팔 14 자리, action 팔 7 자리, action 그리퍼 자리)
 PARTS = (("left", slice(0, 7), slice(0, 7), 7), ("right", slice(7, 14), slice(8, 15), 15))
 
+CAM_STALE_S = 0.3    # 카메라 프레임이 이보다 오래되면 (카메라 멈춤) 추론하지 않고 멈춤
 PATH_STEP = 0.05     # 지금 목표 → 새 목표 직선 중간을 이 간격 [rad] 마다 검사 (한 틱 점프 상한 jump_rad 0.15 → 중간 최대 2 곳)
 
 DEFAULTS = {
@@ -238,6 +239,7 @@ class PolicyRunner:
         self.th = None
         self.stop_evt = threading.Event()
         self.run_lk = threading.Lock()                # start · stop 을 한 번에 하나씩 (반복 대기 중 [시작] 과 겹치지 않게)
+        self.gen = 0                                  # 반복 세대 — [시작] · [정지] · 불러오기 때 바뀜. 대기 중인 다음 회는 세대가 같을 때만 시작
         self.user_stop = False
         self.state = {"running": False, "step": 0, "infer_ms": None, "why_end": "", "phase": ""}
         box = lerobot_env.local_cfg().get("policy_tcp_box") or {}
@@ -247,6 +249,9 @@ class PolicyRunner:
     def load(self, name, device, task="", fit=None):
         if self.running():
             raise RuntimeError("정책 실행 중")
+        self.gen += 1                                 # 반복 대기 중이던 다음 회 (옛 모델) 를 무효로
+        if self.state.get("waiting_next"):
+            self.state.update(waiting_next=False, phase="", why_end=f"{self.state.get('why_end', '')} · 반복 멈춤 (모델 바꿈)")
         if fit and fit not in camfit.MODES:
             raise ValueError(f"맞춤 방식 {fit}")
         if self.policy is not None:
@@ -354,19 +359,20 @@ class PolicyRunner:
         return np.r_[q14[0:7], gq["left"], q14[7:14], gq["right"]]
 
     # ----- 실행 -----
-    def start(self, repeat=False, run_no=1):
+    def start(self, repeat=False, run_no=1, gen=None):
         """repeat: 한 회가 '준비 자세 도착' 으로 끝나면 repeat_gap_s 쉬고 다음 회를 자동으로 (시작 조건을 매번 다시 검사).
         안전 필터 · [정지] · 오류 · 최대 시간으로 끝나면 반복도 멈춤. 최대 repeat_max 회."""
         with self.run_lk:
             if self.running():
                 raise RuntimeError("정책 실행 중")
-            if run_no > 1 and self.user_stop:       # 반복 대기 중에 [정지] — 다음 회 안 함
+            if run_no > 1 and (self.user_stop or gen != self.gen):   # 반복 대기 중 [정지] · 새 [시작] · 불러오기 — 옛 다음 회는 안 함
                 return False
             bad = self.check()
             if bad:
                 raise RuntimeError("; ".join(bad))
             if run_no == 1:
                 self.user_stop = False
+                self.gen += 1                         # 사람이 누른 [시작] — 대기 중이던 옛 다음 회를 무효로
             self.repeat = bool(repeat)
             vr = vr_settings.get()
             self.cfg.update(arm_clear_m=vr["arm_clear_m"], back_limit_m=vr["back_limit_m"], body_clear_m=vr["body_clear_m"],
@@ -381,25 +387,25 @@ class PolicyRunner:
     def stop(self):
         with self.run_lk:
             self.user_stop = True            # 반복 중이면 다음 회도 안 함
+            self.gen += 1
             self.repeat = False
             self.stop_evt.set()
             if self.state.get("waiting_next"):
                 self.state.update(waiting_next=False, phase="", why_end=f"{self.state.get('why_end', '')} · 반복 멈춤 (정지)")
 
-    def _next_run(self, run_no):
+    def _next_run(self, run_no, gen):
         r = self.r
         t_end = time.time() + float(self.cfg["repeat_gap_s"])
         while time.time() < t_end:
-            if self.user_stop:
+            if self.user_stop or gen != self.gen:
                 return
             time.sleep(0.1)
-        if self.user_stop:
-            return
         try:
-            if self.start(repeat=True, run_no=run_no):
-                r.say(f"정책 반복 — {run_no} 회째 시작")
-        except RuntimeError as e:
-            self.state.update(why_end=f"{self.state.get('why_end', '')} · 반복 멈춤: {e}")
+            if not self.start(repeat=True, run_no=run_no, gen=gen):
+                return
+            r.say(f"정책 반복 — {run_no} 회째 시작")
+        except Exception as e:  # noqa: BLE001 — 시작 조건 · 그 밖의 오류 모두: 대기 표시를 풂 (안 풀면 [시작] 이 계속 꺼져 있음)
+            self.state.update(waiting_next=False, phase="", why_end=f"{self.state.get('why_end', '')} · 반복 멈춤: {e}")
             r.say(f"정책 반복 멈춤 — 시작 조건: {e}")
 
     def _observe(self):
@@ -409,9 +415,10 @@ class PolicyRunner:
         if q is None or gq is None:
             return None
         imgs = []
+        now = time.time()
         for c in p.cams:
-            img = r.cam.frame()[0] if c["name"] == "body" else r.wrist.frame(c["name"])[0]
-            if img is None:
+            img, t = r.cam.frame() if c["name"] == "body" else r.wrist.frame(c["name"])
+            if img is None or (t and now - t > CAM_STALE_S):   # 멈춘 카메라 (마지막 프레임이 남아 있음) 로는 추론하지 않음
                 return None
             imgs.append(p.prep(c["name"], img))
         return self.state16(np.asarray(q, float), gq), imgs
@@ -518,18 +525,24 @@ class PolicyRunner:
                         arm_low = mdl.table_low(qm, side, r.table_plane, cfg["table_x_min_m"])   # 손목 · 팔꿈치도 (VR 과 같은 앞 끝)
                         if arm_low is not None and arm_low < cfg["floor_clear"]:
                             raise PolicyStop(f"{side} 팔 (손목 · 팔꿈치 · 그리퍼) 이 테이블에 {max(0.0, arm_low) * 1000:.0f} mm 까지 — 멈춤")
+                if self.stop_evt.is_set():                     # 검사하는 사이에 [정지] — 이 틱 팔 명령도 안 보냄
+                    raise PolicyStop("정지")
                 rr = pc.call("/stream/cmd", {"token": tok, "deg": np.degrees(cmd).tolist()}, timeout=1.0)
                 target = np.radians(np.asarray(rr["target_deg"], dtype=float))
                 pc.LAST_CMD.update(q=target.copy(), t=time.time())
                 lag = float(np.max(np.abs(np.asarray(rr["target_deg"]) - np.asarray(rr["meas_deg"]))))
                 if lag > cfg["track_abort_deg"]:
                     raise PolicyStop(f"지령 ↔ 실측 {lag:.0f}° — 걸렸거나 부딪힘")
+                grip_cmd = {}
                 for side, _, _, gi in PARTS:                   # 그리퍼: 지금 손가락보다 squeeze 만큼만 더 조임 (물건에 막혀 계속 힘이 걸리지 않게)
                     gs = r.grip.state(side) or {}
-                    gq = float(a[gi])
-                    if gs.get("q") is not None:
-                        gq = max(gq, float(gs["q"]) - self.squeeze_q)
-                    r.grip.set(side, float(np.clip(gq, pc.Q_LO, pc.Q_HI)))
+                    if gs.get("q") is None:                    # 상태를 모르면 조임 제한을 못 씀 → 그리퍼 명령 없이 멈춤
+                        raise PolicyStop(f"{side} 그리퍼 상태 끊김 — 조임 제한을 못 써서 멈춤")
+                    grip_cmd[side] = float(np.clip(max(float(a[gi]), float(gs["q"]) - self.squeeze_q), pc.Q_LO, pc.Q_HI))
+                if self.stop_evt.is_set():                     # 검사 사이에 [정지] — 그리퍼 명령도 안 보냄
+                    raise PolicyStop("정지")
+                for side, gq in grip_cmd.items():
+                    r.grip.set(side, gq)
                 self.state["step"] += 1
                 if time.time() - t_start > cfg["min_run_s"]:  # 끝 판정: 지령이 양손 준비 자세에 머묾
                     near = all(pc.at_ready(mdl, qm, s) for s in pc.SIDES)
@@ -560,6 +573,6 @@ class PolicyRunner:
             if getattr(self, "repeat", False) and not getattr(self, "user_stop", False):
                 if why.startswith(END_OK) and run_no < int(self.cfg["repeat_max"]):
                     self.state.update(phase=f"다음 회 대기 ({self.cfg['repeat_gap_s']:.0f} 초)", waiting_next=True)
-                    threading.Thread(target=self._next_run, args=(run_no + 1,), daemon=True).start()
+                    threading.Thread(target=self._next_run, args=(run_no + 1, self.gen), daemon=True).start()
                 else:
                     self.state.update(why_end=why + (" · 반복 멈춤" if not why.startswith(END_OK) else f" · 반복 {run_no} 회 끝 (최대)"))
