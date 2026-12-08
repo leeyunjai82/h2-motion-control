@@ -42,6 +42,31 @@ EP_RE = formats.EPISODE_RE
 
 # ---------------- 손목 카메라 (USB UVC, OpenCV) ----------------
 SIZES = ((320, 240), (640, 480), (800, 600), (640, 360))   # 손목 카메라 시도 순서 (size 를 주면 그 크기 먼저) — 그 크기 · 25 fps 이상으로 연 첫 값
+WRONG_CAM = ("RealSense",)   # 손목 카메라 자리에 이 이름의 장치가 잡히면 열지 않음 — 2026-12-08 실기: by-path 'usb-0:2' 가
+                             #   머리 카메라 (RealSense, USB3 쪽 같은 포트 번호) 를 가리켜 3 초마다 크기를 바꿔 보다가 RealSense 가 USB 에서 끊김
+RETRY_BAD_S = 30.0           # 장치는 있는데 못 열었거나 맞는 크기가 없을 때 다시 시도 간격 [s] (다른 장치를 3 초마다 두드리지 않게)
+SYS_V4L = "/sys/class/video4linux"
+
+
+def resolve_cam(dev):
+    """설정 값 (번호 또는 /dev/v4l/by-path/… 경로) → (열 경로, 장치 이름 또는 None).
+    'pci-…-usb-0:N:…' 경로는 같은 포트 번호의 USB2 · USB3 장치가 같은 이름을 나눠 씀 (udev) — USB2 전용 'usbv2' 경로가 있으면 그쪽을 씀
+    (손목 카메라는 USB2). 장치 이름 = /sys/class/video4linux/videoN/name."""
+    d = str(dev)
+    if d.isdigit():
+        node = f"video{int(d)}"
+    else:
+        if "-usb-" in d:
+            alt = d.replace("-usb-", "-usbv2-", 1)
+            if os.path.exists(alt):
+                d = alt
+        node = os.path.basename(os.path.realpath(d))
+    try:
+        with open(os.path.join(SYS_V4L, node, "name"), encoding="utf-8", errors="replace") as f:
+            name = f.read().strip() or None
+    except OSError:
+        name = None
+    return d, name
 
 
 class FpsMeter:
@@ -103,9 +128,17 @@ class WristCams:
         if not str(dev).isdigit() and not os.path.exists(str(dev)):    # 장치 파일이 없음 (USB 빠짐 · 안 잡힘) — 열어 보지 않음 (로그에 경고가 쌓이지 않게)
             self.err[name] = f"장치 없음: {dev} (USB 연결 · 케이블 확인)"
             return False
-        cap = cv2.VideoCapture(int(dev) if str(dev).isdigit() else str(dev), cv2.CAP_V4L2)
+        later = time.time() + RETRY_BAD_S - self.RETRY_S                 # 다음 시도를 RETRY_BAD_S 뒤로 (watch 는 tried 로 셈)
+        path, cam_name = resolve_cam(dev)
+        if cam_name and any(w in cam_name for w in WRONG_CAM):           # 다른 카메라 (머리 카메라) — 열거나 크기를 바꾸지 않음
+            self.err[name] = (f"{dev} 가 '{cam_name}' (머리 카메라) 를 가리킴 — USB 포트 번호가 겹침. "
+                              f"머리 카메라 또는 손목 카메라를 다른 USB 포트로 옮기세요")
+            self.tried[name] = later
+            return False
+        cap = cv2.VideoCapture(int(path) if str(path).isdigit() else str(path), cv2.CAP_V4L2)
         if not cap.isOpened():
             self.err[name] = f"못 엶: {dev} (USB 연결 · 케이블 확인)"
+            self.tried[name] = later
             return False
         first = self.size.get(name) or self.size_want
         chosen, gw, gh, gf = None, 0, 0, 0.0
@@ -119,10 +152,11 @@ class WristCams:
                 chosen = (gw, gh, gf)
                 break
         if chosen is None:
-            self.err[name] = f"{dev}: {SIZES} 중 25 fps 로 열리는 크기 없음 (지금 {gw}×{gh} {gf:.0f} fps)"
+            self.err[name] = f"{dev}: {SIZES} 중 25 fps 로 열리는 크기 없음 (지금 {gw}×{gh} {gf:.0f} fps, 장치 '{cam_name or '?'}')"
             cap.release()
+            self.tried[name] = later
             return False
-        print(f"[wrist] {name}: {chosen[0]}×{chosen[1]} {chosen[2]:.0f} fps MJPG ({dev}) — {fixed_framerate(dev)}", flush=True)
+        print(f"[wrist] {name}: {chosen[0]}×{chosen[1]} {chosen[2]:.0f} fps MJPG ({path}, '{cam_name or '?'}') — {fixed_framerate(path)}", flush=True)
         done = threading.Event()
         with self.lk:
             g = self.gen.get(name, 0) + 1
