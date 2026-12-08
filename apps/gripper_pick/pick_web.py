@@ -861,10 +861,18 @@ class Runner:
         self.th.start()
         return info
 
-    def gripper_manual(self, side, action, size_mm):
-        if self.busy():
-            raise HTTPException(409, "실행 중")
-        q = {"open": pc.q_for_gap(size_mm + P["open_margin_mm"]), "close": pc.q_for_gap(10.0)}[action]
+    def gripper_manual(self, side, action, size_mm, preset=None):
+        if self.busy():                  # 정책 · VR 조작 · 자세 이동 중에는 손으로 안 건드림
+            raise HTTPException(409, "실행 중 — 정책 · VR 조작 · 자세 이동이 끝난 뒤")
+        if preset == "vr":               # 수집 · 추론 화면: VR 트리거와 같은 간격 (닫힘도 물건 크기 근처까지만 — 끝까지 안 조임)
+            try:
+                cfg = vr_settings.get()
+                mm = xr_real.grip_open_of(cfg) if action == "open" else xr_real.grip_close_of(cfg)
+            except ValueError as e:
+                raise HTTPException(409, f"VR 설정 이상: {e}")
+            q = pc.q_for_gap(mm)
+        else:
+            q = {"open": pc.q_for_gap(size_mm + P["open_margin_mm"]), "close": pc.q_for_gap(10.0)}[action]
         if not self.grip.set(side, q):
             raise HTTPException(409, "그리퍼 상태 없음 — dex1_1_service 확인")
         self.say(f"그리퍼 {side} → q {q:.2f} (≈ {pc.gap_mm(q):.0f} mm)")
@@ -942,6 +950,7 @@ class GripReq(BaseModel):
     side: str
     action: str
     size_mm: float = 50.0
+    preset: Optional[str] = None     # "vr" = VR 설정의 벌림 · 닫힘 간격 (수집 · 추론 화면 버튼)
 
 
 def make_app(r: Runner):
@@ -1106,8 +1115,11 @@ def make_app(r: Runner):
             raise HTTPException(400, "모델 이름 · 장치 (CPU/GPU/NPU/AUTO)")
         try:
             sm = body.get("smooth")                    # None = 기본 (ACT 켬)
+            ns = int(body.get("n_action_steps") or 0)  # 0 = 모델 그대로 (부드럽게를 끈 때만)
+            if not (0 <= ns <= 1000):
+                raise ValueError("chunk 실행 개수 0 ~ 1000")
             info = r.pol.load(name, dev, task=str(body.get("task") or ""), fit=body.get("fit") or None,
-                              smooth=None if sm is None else bool(sm))
+                              smooth=None if sm is None else bool(sm), n_steps=ns)
         except Exception as e:  # noqa: BLE001
             raise HTTPException(409, f"불러오기 실패: {type(e).__name__}: {e}")
         r.say(f"모델 불러옴 {name} — {info['policy']} · {info['backend']} {dev}, 준비 {info['load_s']} 초, 첫 추론 {info['infer_ms']} ms"
@@ -1259,7 +1271,7 @@ def make_app(r: Runner):
     def api_gripper(q: GripReq):
         if q.side not in pc.SIDES or q.action not in ("open", "close"):
             raise HTTPException(400, "side left/right, action open/close")
-        r.gripper_manual(q.side, q.action, q.size_mm)
+        r.gripper_manual(q.side, q.action, q.size_mm, q.preset)
         return {"ok": True}
 
     # ----- VR 조작 (apps/gripper_pick/xr_virtual.py --real → 여기 → arm_server · 그리퍼) -----

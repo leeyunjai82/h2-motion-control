@@ -210,6 +210,9 @@ input[type=file].in{width:100%}
         </div>
         <div class="msg" id="xrmsg">꺼짐</div>
         <div class="hands"><span class="hand" id="hr">오른손 —</span><span class="hand" id="hl">왼손 —</span></div>
+        <div class="row gripbtns" style="margin-top:8px;flex-wrap:wrap;gap:6px"><span class="mini" style="margin:0" title="VR 조작 · 자세 이동이 멈춘 뒤에만. 닫힘 = VR 트리거 끝까지와 같은 간격 (물건 크기 근처, 끝까지 안 조임)">그리퍼</span>
+          <button class="btn sm" data-gs="left" data-ga="open">왼 벌림</button><button class="btn sm" data-gs="left" data-ga="close">왼 닫힘</button>
+          <button class="btn sm" data-gs="right" data-ga="open">오른 벌림</button><button class="btn sm" data-gs="right" data-ga="close">오른 닫힘</button></div>
         <div id="recline" class="msg"></div>
         <div class="hint">키보드: Space 시작 / 끝 · S 저장 · D 버리기 · 에피소드 보기 중에는 Space = 재생</div>
       </div>
@@ -248,6 +251,8 @@ input[type=file].in{width:100%}
             <button class="btn primary grow" id="mload">불러오기</button></div>
           <span class="mini" title="ACT 만. 매 틱 다시 계산해 겹치는 동작을 평균 — chunk 가 바뀔 때 팔이 튀지 않음. 한 번 계산이 33 ms 안이어야 제 속도 (NPU 권장)">이어 붙이기</span>
           <label class="sw"><input type="checkbox" id="msmooth" checked><span class="tr"></span><span>부드럽게 (temporal ensemble · NPU 권장)</span></label>
+          <span class="mini" title="부드럽게를 끈 때만. 모델이 한 번에 낸 동작 (chunk) 중 앞의 몇 개만 쓰고 다시 계산할지">chunk 실행 개수</span>
+          <select class="in" id="mchunk" disabled title="부드럽게를 끈 때만"><option value="0">모델 그대로</option><option>50</option><option>30</option><option>15</option><option>10</option></select>
           <span class="mini" title="모델에 정보가 없을 때만 씀">영상 맞춤</span>
           <select class="in" id="mfit" title="모델에 정보가 없을 때만 씀"><option value="">모델 정보대로</option><option value="crop">자르기</option><option value="pad">검은 띠</option><option value="stretch">눌러 줄이기</option></select>
           <span class="mini">model zip</span>
@@ -256,6 +261,9 @@ input[type=file].in{width:100%}
         <div class="msg" id="minfo">불러온 모델 없음</div>
         <div class="sub" id="mcheck"></div>
         <label class="sw" style="margin-top:10px"><input type="checkbox" id="prepeat"><span class="tr"></span><span>반복 — 정상으로 끝나면 다음 회 자동 (2 초 뒤)</span></label>
+        <div class="row gripbtns" style="margin-top:8px;flex-wrap:wrap;gap:6px"><span class="mini" style="margin:0" title="정책 · VR · 자세 이동이 멈춘 뒤에만. 닫힘 = VR 트리거 끝까지와 같은 간격 (물건 크기 근처, 끝까지 안 조임)">그리퍼</span>
+          <button class="btn sm" data-gs="left" data-ga="open">왼 벌림</button><button class="btn sm" data-gs="left" data-ga="close">왼 닫힘</button>
+          <button class="btn sm" data-gs="right" data-ga="open">오른 벌림</button><button class="btn sm" data-gs="right" data-ga="close">오른 닫힘</button></div>
         <div class="btns">
           <button class="btn primary big" id="pstart" disabled>▶ 정책 시작</button>
           <button class="btn warn big" id="pstop" disabled>■ 정지</button>
@@ -534,10 +542,18 @@ modelList();
 async function loadModel(name) {
   if (!name) { alert("모델을 고르세요"); return; }
   $("minfo").textContent = `불러오는 중 (${name}) — 추론 프로세스 준비 · 변환에 몇십 초 걸릴 수 있음…`;
-  try { await post("/api/model/load", { name, device: $("mdev").value, fit: $("mfit").value || null, smooth: $("msmooth").checked }); }
+  try { await post("/api/model/load", { name, device: $("mdev").value, fit: $("mfit").value || null, smooth: $("msmooth").checked,
+                                     n_action_steps: $("msmooth").checked ? 0 : +$("mchunk").value }); }
   catch (e) { alert(e.message); $("minfo").textContent = "실패: " + e.message; }
 }
 $("mload").onclick = () => loadModel($("msel").value);
+$("msmooth").onchange = () => { $("mchunk").disabled = $("msmooth").checked; };    // 부드럽게 = 매 틱 계산 (chunk 개수 1 고정)
+// 그리퍼 수동 벌림 · 닫힘 (정책 · VR · 자세 이동이 멈춘 뒤) — VR 설정의 간격
+document.querySelectorAll(".gripbtns button").forEach(b => b.onclick = async () => {
+  const side = b.dataset.gs, act = b.dataset.ga, ko = side === "left" ? "왼손" : "오른손";
+  if (act === "close" && !confirm(`${ko} 그리퍼를 닫습니다. 손가락을 빼세요.`)) return;
+  try { await post("/api/gripper", { side, action: act, preset: "vr" }); } catch (e) { alert(e.message); }
+});
 $("mup").onclick = async () => {
   const f = $("mfile").files[0];
   if (!f) { alert("모델 zip 을 고르세요"); return; }
@@ -568,7 +584,7 @@ function renderModel() {
   $("minfo").innerHTML = m ? `<b>${m.name}</b> <span class="sub">${m.policy} · ${m.backend === "openvino" ? "OpenVINO" : "torch"} ${m.device} · 첫 추론 ${m.infer_ms} ms</span><br>` +
       `<span class="sub">카메라 ${Object.entries(m.sizes || {}).map(([k, v]) => `${k} ${v}`).join(" · ")} · ${FIT_KO[m.fit] || m.fit}` +
       `${m.dataset ? ` · ${m.dataset} ${m.episodes ?? "-"} 에피소드` : ""}${m.steps ? ` · ${m.steps} step` : ""}${m.task ? ` · 작업 "${m.task}"` : ""}` +
-      `${m.smooth ? " · 부드럽게 이어 붙이기" : ""}</span>`
+      `${m.smooth ? " · 부드럽게 이어 붙이기" : (m.chunk ? ` · chunk ${m.chunk_size ?? "-"} 중 ${m.chunk} 개씩` : "")}</span>`
                            : ($("minfo").textContent.startsWith("올리는") || $("minfo").textContent.startsWith("불러오는") ? $("minfo").textContent : "불러온 모델 없음");
   const bad = p.check || [], wn = p.warn || [];
   $("mcheck").innerHTML = m && !p.running ? (bad.length ? bad.map(b => `<div class="bad">· ${b}</div>`).join("") : '<span class="ok">시작 조건 OK</span>') +
@@ -576,6 +592,8 @@ function renderModel() {
   const waitNext = !p.running && p.waiting_next && /다음 회/.test(p.phase || "");
   $("pstart").disabled = !m || p.running || waitNext || bad.length > 0;
   $("pstop").disabled = !p.running && !waitNext;
+  const gripBusy = !!(st.busy || p.running || (st.xr && st.xr.active));
+  document.querySelectorAll(".gripbtns button").forEach(b => { b.disabled = gripBusy || !(st.gripper && st.gripper[b.dataset.gs]); });
   const runNo = p.repeat ? `${p.run_no} 회째 · ` : "";
   $("pstate").innerHTML = p.running ? `<span class="ok">● 실행 중</span> ${runNo}${p.phase || ""} · ${p.step} 스텝 · 추론 ${p.infer_ms ?? "-"} ms` +
                           (p.wait_s > 0.3 ? ` · <span class="warn">추론 기다림 ${p.wait_s} 초 (제자리)</span>` : "")

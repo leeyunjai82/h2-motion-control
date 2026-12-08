@@ -104,7 +104,7 @@ def models():
 class Infer:
     """pitron/learning/lerobot_infer.py 를 lerobot 가상환경에서 띄우고 stdin/stdout 으로 주고받음."""
 
-    def __init__(self, name, device, task="", fit=None, smooth=None):
+    def __init__(self, name, device, task="", fit=None, smooth=None, n_steps=0):
         d = os.path.join(MODEL_DIR, name)
         cfg = _read(os.path.join(d, "config.json")) or {}
         self.h2 = _read(os.path.join(d, "h2_model.json")) or {}
@@ -124,6 +124,11 @@ class Infer:
             if ptype != "act":
                 raise RuntimeError(f"부드럽게 이어 붙이기 (temporal ensemble) 는 ACT 만 — 이 모델은 {ptype}")
             args += ["--temporal-ensemble", str(TE_COEF)]
+        n_steps = int(n_steps or 0)
+        if n_steps > 0:                               # chunk 에서 앞의 n 개만 쓰고 다시 계산 (부드럽게를 끈 때만 — 켜면 1 고정)
+            if self.smooth:
+                raise RuntimeError("부드럽게 이어 붙이기를 켜면 chunk 실행 개수는 1 고정 — 개수를 고르려면 부드럽게를 끄세요")
+            args += ["--n-action-steps", str(n_steps)]
         self.task = task or self.h2.get("task") or ""
         self.fit = fit or self.h2.get("fit") or "stretch"
         self.name, self.device, self.ptype = name, device, ptype
@@ -254,7 +259,7 @@ class PolicyRunner:
         self.tcp_box = {s: (np.asarray(box[s]["min"], float), np.asarray(box[s]["max"], float))
                         for s in ("left", "right") if isinstance(box.get(s), dict)}
 
-    def load(self, name, device, task="", fit=None, smooth=None):
+    def load(self, name, device, task="", fit=None, smooth=None, n_steps=0):
         if self.running():
             raise RuntimeError("정책 실행 중")
         self.gen += 1                                 # 반복 대기 중이던 다음 회 (옛 모델) 를 무효로
@@ -265,7 +270,7 @@ class PolicyRunner:
         if self.policy is not None:
             self.policy.close()
         self.policy = None
-        self.policy = Infer(name, device, task, fit, smooth)
+        self.policy = Infer(name, device, task, fit, smooth, n_steps)
         return self.info()
 
     def info(self):
@@ -275,7 +280,7 @@ class PolicyRunner:
         i = p.info
         return {"name": p.name, "device": p.device, "policy": p.ptype, "backend": i.get("backend"),
                 "cameras": [c["name"] for c in p.cams], "sizes": {c["name"]: f"{c['w']}×{c['h']}" for c in p.cams},
-                "fit": p.fit, "task": p.task, "chunk": i.get("n_action_steps"), "smooth": p.smooth, "load_s": i.get("load_s"),
+                "fit": p.fit, "task": p.task, "chunk": i.get("n_action_steps"), "chunk_size": i.get("chunk_size"), "smooth": p.smooth, "load_s": i.get("load_s"),
                 "infer_ms": i.get("infer_ms"), "ov_diff": i.get("ov_diff"), "episodes": p.h2.get("dataset_episodes"),
                 "steps": p.h2.get("step"), "dataset": p.h2.get("dataset"), "has_h2": bool(p.h2),
                 "tcp_box": bool(self.tcp_box)}
