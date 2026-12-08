@@ -247,6 +247,11 @@ class FakeCamera:
 
 
 # ---------------- 카메라 숙임 (거치대) ----------------
+LOW_HZ = 100.0   # rt/lowstate 읽는 빈도 [Hz]. 로봇은 500 Hz 로 보냄 — 콜백으로 전부 받으면 파이썬 해석이 CPU 한 코어 · GIL 을
+                 #   거의 차지해 같은 프로세스의 계산 (경로 검사 · VR 손 검사 · 정책 검사 · 화면 응답) 이 수십 배 느려짐
+                 #   (2026-12-08 실기: [준비 자세로] 경로 검사 0.3 s → 약 10 s, py-spy). 최신 값만 100 Hz 로 읽음 (녹화 30 Hz)
+
+
 class CamPitchMonitor:
     """tools/check_rsimu.py 와 같은 계산을 계속: 몸통 기준 카메라 숙임 = D435i 가속도 숙임 − (로봇 IMU pitch + 허리 pitch).
     기준값(robot_env.CAMERA_PITCH = calib_local.yaml)과 비교만 (저장 안 함 — 거치대를 기준에 맞춤).
@@ -261,7 +266,8 @@ class CamPitchMonitor:
             from unitree_sdk2py.core.channel import ChannelSubscriber
             from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowState_
             self.sub = ChannelSubscriber("rt/lowstate", LowState_)
-            self.sub.Init(self._on_low, 10)
+            self.sub.Init(None, 0)                    # 콜백 없이 — 아래 스레드가 LOW_HZ 로 최신 값만 꺼냄 (DDS 가 마지막 1 개만 둠)
+            threading.Thread(target=self._low_loop, daemon=True).start()
         except Exception as e:  # noqa: BLE001
             self.err = f"로봇 IMU 구독 실패 ({type(e).__name__})"
         try:
@@ -281,6 +287,26 @@ class CamPitchMonitor:
             self.waist_p = float(msg.motor_state[self.waist_slot].q)
             self.arm_meas = np.asarray(q)        # 팔 14 축 실측 (제어 순서, rad) — 녹화 state (500 Hz 그대로 최신값)
             self.t_rob = time.time()
+
+    def _low_loop(self):
+        dt, nxt = 1.0 / LOW_HZ, time.time()
+        while True:
+            try:
+                msg = self.sub.Read(1.0)              # 새 값이 없으면 최대 1 초 기다림
+            except Exception:  # noqa: BLE001
+                msg = None
+            if msg is None:                           # 로봇 상태 끊김 — arm_now · read 는 오래된 값으로 보고 None
+                time.sleep(1.0)
+                nxt = time.time()
+                continue
+            try:
+                self._on_low(msg)
+            except Exception as e:  # noqa: BLE001
+                self.err = f"로봇 상태 해석 오류 ({type(e).__name__})"
+            nxt += dt
+            time.sleep(max(0.0, nxt - time.time()))
+            if time.time() - nxt > 0.1:               # 많이 밀렸으면 따라잡지 않고 지금부터
+                nxt = time.time()
 
     def arm_now(self):
         with self.lk:
