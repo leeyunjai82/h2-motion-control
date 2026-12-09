@@ -107,6 +107,8 @@ def main():
     ap.add_argument("--n-action-steps", type=int, default=0, help="chunk 에서 실행할 동작 수 (0 = 모델 설정 그대로). 작을수록 자주 다시 계산")
     ap.add_argument("--temporal-ensemble", type=float, default=0.0,
                     help="ACT temporal ensemble 계수 (0 = 끔, ACT 논문 0.01) — 매 틱 다시 계산해 chunk 들을 겹쳐 평균 (한 틱 안에 계산이 끝나야 함)")
+    ap.add_argument("--diffusion-steps", type=int, default=0, help="Diffusion 노이즈 제거 반복 횟수 (0 = 모델 설정 그대로). 적을수록 빠름")
+    ap.add_argument("--diffusion-scheduler", default="", choices=("", "DDPM", "DDIM"), help="Diffusion 스케줄러 (빈칸 = 모델 설정 그대로)")
     a = ap.parse_args()
     t0 = time.time()
     try:
@@ -132,6 +134,15 @@ def main():
             if a.n_action_steps > getattr(cfg, "chunk_size", a.n_action_steps):
                 raise ValueError(f"n_action_steps {a.n_action_steps} > chunk_size {cfg.chunk_size}")
             cfg.n_action_steps = a.n_action_steps
+        if a.diffusion_steps > 0 or a.diffusion_scheduler:     # 학습은 그대로, 추론 때 반복 횟수 · 스케줄러만 바꿈 (같은 beta 표)
+            if cfg.type != "diffusion":
+                raise ValueError(f"--diffusion-* 는 diffusion 만 — 이 모델은 {cfg.type}")
+            if a.diffusion_steps > 0:
+                if a.diffusion_steps > int(getattr(cfg, "num_train_timesteps", 100)):
+                    raise ValueError(f"반복 {a.diffusion_steps} > 학습 단계 {cfg.num_train_timesteps}")
+                cfg.num_inference_steps = a.diffusion_steps
+            if a.diffusion_scheduler:
+                cfg.noise_scheduler_type = a.diffusion_scheduler
         pol = get_policy_class(cfg.type).from_pretrained(md, config=cfg)
         pol.eval()
         pol.reset()
@@ -174,6 +185,8 @@ def main():
               "state_dim": state_dim, "action_dim": act_dim, "chunk_size": getattr(cfg, "chunk_size", None),
               "n_action_steps": getattr(cfg, "n_action_steps", None),
               "temporal_ensemble": getattr(cfg, "temporal_ensemble_coeff", None), "a_min": amin, "a_max": amax,
+              "diffusion": ({"scheduler": cfg.noise_scheduler_type, "steps": pol.diffusion.num_inference_steps}
+                            if cfg.type == "diffusion" else None),
               "backend": a.backend, "device": a.ov_device if a.backend == "openvino" else a.device,
               "load_s": round(time.time() - t0, 1), "infer_ms": round(min(ms), 1), "ov_diff": ov_diff,
               "torch": torch.__version__})
