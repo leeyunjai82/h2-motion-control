@@ -67,7 +67,7 @@ class FakeArm:
 
     def call(self, path, body=None, timeout=1.0):
         if path == "/stream/begin":
-            self.open, self.ended_at = True, None
+            self.open, self.ended_at, self.begin_vel = True, None, (body or {}).get("max_vel")
             return {"token": "t", "target_deg": np.degrees(self.q0).tolist()}
         if path == "/stream/cmd":
             if not self.open:
@@ -171,6 +171,17 @@ def main():
     result("2 정상 실행 · 관절 한계 (URDF)", bool(np.all(qsm >= mdl.lo - 1e-6) and np.all(qsm <= mdl.hi + 1e-6)))
     result("2 정상 실행 · 그리퍼 범위", all(pc.Q_LO - 1e-9 <= q <= pc.Q_HI + 1e-9 for _, q in grip_log), f"그리퍼 명령 {len(grip_log)}")
     result("2 정상 실행 · 끝난 뒤 명령 없음", arm.after_end == 0, f"/stream/end 뒤 명령 {arm.after_end}")
+    # 2 관절 속도 상한: 화면에서 고른 값이 arm_server 세션 상한으로 감 · 범위 밖은 거부
+    vel_ok = []
+    for v in (1.5, 1.0, 0.3):
+        R.start(max_vel=v); time.sleep(0.4); R.stop(); R.th.join(30)
+        vel_ok.append(abs(float(arm.begin_vel or 0) - v) < 1e-9)
+    try:
+        R.start(max_vel=3.0); R.stop(); R.th.join(30); bad_ok = False
+    except RuntimeError:
+        bad_ok = True
+    result("2 관절 속도 상한 (화면 값 → arm_server) · 1.5 초과 거부", all(vel_ok) and bad_ok, f"1.5 · 1.0 · 0.3 전달 {vel_ok} · 3.0 거부 {bad_ok}")
+    R.cfg["server_max_vel"] = pol.DEFAULTS["server_max_vel"]
     only("range", "jump", "body")
     why = run(a.sec)
     print(f"  참고  (시험 아님) 안전 기준 그대로 {a.sec:.0f} 초 돌려 봄 → {why}\n"

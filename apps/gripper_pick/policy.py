@@ -59,7 +59,7 @@ DEFAULTS = {
     "jump_rad": 0.15,        # 한 틱에 지금 목표에서 이보다 크게 바뀌는 관절 명령 → 멈춤 (학습 범위 안이어도 튀는 출력)
                              #   VR 수집 0.3 rad/s = 한 틱 0.01 rad — 15 배 여유. 작아서 중간 경로도 끝 목표 검사로 덮임
     "track_abort_deg": 15.0,
-    "server_max_vel": 0.3,   # arm_server /stream 관절 속도 상한 [rad/s] — VR 수집 기본과 같게 (학습 데이터보다 빠르지 않게, 첫 실기 2026-12-02)
+    "server_max_vel": 0.3,   # arm_server /stream 관절 속도 상한 [rad/s] — 기본 (추론 화면에서 고름: 수집 때 VR 관절 속도와 같게)
     "hold_end_s": 1.0,       # 준비 자세에 이만큼 머물면 한 회 끝
     "min_run_s": 8.0,        # 시작 직후는 끝 판정 안 함 (시작도 준비 자세라서)
     "repeat_gap_s": 2.0,     # 반복 실행: 한 회가 정상으로 끝난 뒤 다음 회까지 쉬는 시간 [s]
@@ -92,6 +92,29 @@ def model_info(name):
             "action_dim": (((cfg.get("output_features") or {}).get("action") or {}).get("shape") or [None])[0],
             "dataset": h2.get("dataset"), "episodes": h2.get("dataset_episodes"), "step": h2.get("step"), "task": h2.get("task"),
             "fit": h2.get("fit"), "trained": h2.get("trained"), "has_h2": bool(h2)}
+
+
+VEL_MIN, VEL_MAX = 0.05, 1.5    # 추론 관절 속도 상한 고를 수 있는 범위 [rad/s] (VR 조작 상한과 같음 — xr_real MAX_VEL_CAP)
+
+
+def collect_vel(dataset):
+    """그 데이터셋을 수집할 때 쓴 VR 관절 속도 (에피소드 meta max_vel 중 가장 많은 값) 또는 None (이 PC 에 없음).
+    2026-12-09: 1.0 rad/s 로 수집한 모델을 0.3 으로 추론 → 팔이 학습 때보다 3 배 넘게 느리게 잘림."""
+    if not dataset:
+        return None
+    try:
+        from pitron import paths
+        import collections
+        import glob
+        root = os.path.join(paths.data_dir("datasets", legacy="gripper/data"), str(dataset), "episodes")
+        c = collections.Counter()
+        for m in glob.glob(os.path.join(root, "*", "meta.json")):
+            v = (_read(m) or {}).get("max_vel")
+            if isinstance(v, (int, float)):
+                c[round(float(v), 2)] += 1
+        return c.most_common(1)[0][0] if c else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def models():
@@ -271,6 +294,7 @@ class PolicyRunner:
             self.policy.close()
         self.policy = None
         self.policy = Infer(name, device, task, fit, smooth, n_steps)
+        self.policy.collect_vel = collect_vel(self.policy.h2.get("dataset"))
         return self.info()
 
     def info(self):
@@ -283,6 +307,7 @@ class PolicyRunner:
                 "fit": p.fit, "task": p.task, "chunk": i.get("n_action_steps"), "chunk_size": i.get("chunk_size"), "smooth": p.smooth, "load_s": i.get("load_s"),
                 "infer_ms": i.get("infer_ms"), "ov_diff": i.get("ov_diff"), "episodes": p.h2.get("dataset_episodes"),
                 "steps": p.h2.get("step"), "dataset": p.h2.get("dataset"), "has_h2": bool(p.h2),
+                "collect_vel": getattr(p, "collect_vel", None), "max_vel": self.cfg["server_max_vel"],
                 "tcp_box": bool(self.tcp_box)}
 
     def running(self):
@@ -375,7 +400,7 @@ class PolicyRunner:
         return np.r_[q14[0:7], gq["left"], q14[7:14], gq["right"]]
 
     # ----- 실행 -----
-    def start(self, repeat=False, run_no=1, gen=None):
+    def start(self, repeat=False, run_no=1, gen=None, max_vel=None):
         """repeat: 한 회가 '준비 자세 도착' 으로 끝나면 repeat_gap_s 쉬고 다음 회를 자동으로 (시작 조건을 매번 다시 검사).
         안전 필터 · [정지] · 오류 · 최대 시간으로 끝나면 반복도 멈춤. 최대 repeat_max 회."""
         with self.run_lk:
@@ -387,6 +412,11 @@ class PolicyRunner:
             if bad:
                 raise RuntimeError("; ".join(bad))
             if run_no == 1:
+                if max_vel is not None:               # 관절 속도 상한 (반복의 다음 회도 같은 값)
+                    v = float(max_vel)
+                    if not (VEL_MIN <= v <= VEL_MAX):
+                        raise RuntimeError(f"관절 속도 {VEL_MIN} ~ {VEL_MAX} rad/s")
+                    self.cfg["server_max_vel"] = v
                 self.user_stop = False
                 self.gen += 1                         # 사람이 누른 [시작] — 대기 중이던 옛 다음 회를 무효로
             self.repeat = bool(repeat)
@@ -394,7 +424,7 @@ class PolicyRunner:
             self.cfg.update(arm_clear_m=vr["arm_clear_m"], back_limit_m=vr["back_limit_m"], body_clear_m=vr["body_clear_m"])
             self.stop_evt.clear()
             self.state = {"running": True, "step": 0, "infer_ms": None, "why_end": "", "phase": "정책", "wait_s": 0.0,
-                          "run_no": run_no, "repeat": self.repeat}
+                          "run_no": run_no, "repeat": self.repeat, "max_vel": self.cfg["server_max_vel"]}
             self.th = threading.Thread(target=self._run, daemon=True)
             self.th.start()
             return True
@@ -461,7 +491,8 @@ class PolicyRunner:
             tok = b["token"]
             target = np.radians(np.asarray(b["target_deg"], dtype=float))      # 팔 14 축
             pc.LAST_CMD.update(q=target.copy(), t=time.time())
-            r.say(f"정책 시작 {p.name} ({p.ptype}, {p.info.get('backend')} {p.device}, 첫 추론 {p.info.get('infer_ms')} ms)")
+            r.say(f"정책 시작 {p.name} ({p.ptype}, {p.info.get('backend')} {p.device}, 첫 추론 {p.info.get('infer_ms')} ms, "
+                  f"관절 {float(cfg['server_max_vel']):.2f} rad/s)")
             t_start = time.time()
             t_near = None
             nxt = time.time()

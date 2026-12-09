@@ -1129,7 +1129,10 @@ def make_app(r: Runner):
     @app.post("/api/policy/start")
     def api_policy_start(body: Optional[dict] = None):
         try:
-            r.pol.start(repeat=bool((body or {}).get("repeat")))
+            mv = (body or {}).get("max_vel")
+            r.pol.start(repeat=bool((body or {}).get("repeat")), max_vel=None if mv is None else float(mv))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "관절 속도는 숫자")
         except RuntimeError as e:
             raise HTTPException(409, str(e))
         return {"ok": True}

@@ -34,7 +34,7 @@ import vr_settings
 from pick_core import P
 
 X = vr_settings.get()       # 시작 때 값 (기본 gripper.yaml xr_view + 웹에서 바꾼 data/settings/vr.json). 세션마다 다시 읽음
-MAX_VEL_CAP = 1.0           # VR 실기 스트림 max_vel 상한 [rad/s]
+MAX_VEL_CAP = 1.5           # VR 실기 스트림 max_vel 상한 [rad/s] (2026-12-09 1.0 → 1.5, 사용자 요청. 모터 정격 대비 여유는 확인 필요 — arm_server 송신 제한 30 rad/s · 세션 상한 3.0)
 JUMP_RAD = 0.5              # 한 명령에서 관절 목표가 이보다 크게 바뀌면 버림 (IK 튐)
 PATH_STEP = 0.05            # 지난 목표 → 새 목표 직선 중간도 이 간격 [rad, 가장 많이 움직이는 관절] 마다 검사 (보통 한 명령 ≈ 0.01 rad 라 중간 없음)
 IDLE_END_S = 1.5            # 이 시간 넘게 명령이 없으면 세션 끝

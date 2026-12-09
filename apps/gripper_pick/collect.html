@@ -202,7 +202,7 @@ input[type=file].in{width:100%}
             <button class="btn sm" id="rdybtn">준비 자세로</button>
             <button class="btn sm" id="defbtn" title="robot.yaml default_arm_deg — FSM 703 이 잡는 자세 (팔 내림). 끝낼 때 · Damp 전에">기본 자세로</button></div>
           <span class="mini">관절 속도</span>
-          <div class="row"><select class="in" id="vel"><option>0.2</option><option selected>0.3</option><option>0.5</option><option>0.7</option><option>1.0</option></select><span class="sub">rad/s</span></div>
+          <div class="row"><select class="in" id="vel"><option>0.2</option><option selected>0.3</option><option>0.5</option><option>0.7</option><option>1.0</option><option>1.2</option><option>1.5</option></select><span class="sub">rad/s</span></div>
         </div>
         <div class="btns">
           <button class="btn primary big" id="start">● 시작<span class="kbd">Space</span></button>
@@ -260,6 +260,9 @@ input[type=file].in{width:100%}
         </div>
         <div class="msg" id="minfo">불러온 모델 없음</div>
         <div class="sub" id="mcheck"></div>
+        <div class="row" style="margin-top:10px;gap:8px"><span class="mini" style="margin:0" title="arm_server 관절 속도 상한. 수집 때 VR 관절 속도와 같게 — 낮으면 팔이 학습 때보다 느리게 잘림">관절 속도</span>
+          <select class="in" id="pvel"><option>0.2</option><option selected>0.3</option><option>0.5</option><option>0.7</option><option>1.0</option><option>1.2</option><option>1.5</option></select><span class="sub">rad/s</span>
+          <span class="sub" id="pvelhint"></span></div>
         <label class="sw" style="margin-top:10px"><input type="checkbox" id="prepeat"><span class="tr"></span><span>반복 — 정상으로 끝나면 다음 회 자동 (2 초 뒤)</span></label>
         <div class="row gripbtns" style="margin-top:8px;flex-wrap:wrap;gap:6px"><span class="mini" style="margin:0" title="정책 · VR · 자세 이동이 멈춘 뒤에만. 닫힘 = VR 트리거 끝까지와 같은 간격 (물건 크기 근처, 끝까지 안 조임)">그리퍼</span>
           <button class="btn sm" data-gs="left" data-ga="open">왼 벌림</button><button class="btn sm" data-gs="left" data-ga="close">왼 닫힘</button>
@@ -565,11 +568,12 @@ $("mup").onclick = async () => {
   } catch (e) { alert(e.message); $("minfo").textContent = "실패: " + e.message; }
 };
 $("pstart").onclick = async () => {
-  const rep = $("prepeat").checked;
+  const rep = $("prepeat").checked, vel = +$("pvel").value;
   const wn = (st.policy || {}).warn || [];
-  if (!confirm("실제 팔이 정책대로 움직입니다. 주변을 비우고 [■ 정지] 에 손을 두세요." + (wn.length ? "\n\n주의:\n· " + wn.join("\n· ") : "") +
+  if (!confirm("실제 팔이 정책대로 움직입니다. 주변을 비우고 [■ 정지] 에 손을 두세요." + `\n관절 속도 상한 ${vel} rad/s` +
+               (vel >= 0.5 ? " — 빠름. 처음엔 로봇을 매단 상태에서." : "") + (wn.length ? "\n\n주의:\n· " + wn.join("\n· ") : "") +
                (rep ? "\n반복 켬: 한 회가 정상으로 끝나면 2 초 뒤 다음 회를 자동으로 시작합니다 ([■ 정지] 로 멈춤)." : "") + "\n시작할까요?")) return;
-  try { await post("/api/policy/start", { repeat: rep }); } catch (e) { alert(e.message); }
+  try { await post("/api/policy/start", { repeat: rep, max_vel: vel }); } catch (e) { alert(e.message); }
 };
 $("pstop").onclick = () => post("/api/policy/stop").catch(e => alert(e.message));
 
@@ -577,6 +581,10 @@ function renderModel() {
   const p = st.policy || {}, m = p.loaded;
   if (m && renderModel.last !== m.name + m.device) {             // 불러온 장치를 고르기 칸에 맞춤 (다시 불러올 때 헷갈리지 않게)
     renderModel.last = m.name + m.device;
+    if (m.collect_vel) {                                          // 수집 때 VR 관절 속도로 맞춤 (고칠 수 있음 · 시작 때 확인 창)
+      const o = [...$("pvel").options].find(o => +o.value === +m.collect_vel);
+      if (o) $("pvel").value = o.value;
+    }
     const d = String(m.device || "").toUpperCase();
     if ([...$("mdev").options].some(o => o.value === d)) $("mdev").value = d;
   }
@@ -592,6 +600,9 @@ function renderModel() {
   const waitNext = !p.running && p.waiting_next && /다음 회/.test(p.phase || "");
   $("pstart").disabled = !m || p.running || waitNext || bad.length > 0;
   $("pstop").disabled = !p.running && !waitNext;
+  $("pvel").disabled = !!(p.running || waitNext);
+  $("pvelhint").innerHTML = m && m.collect_vel ? (+$("pvel").value === +m.collect_vel ? `<span class="ok">수집 때와 같음</span>`
+      : `<span class="warn">수집 때 ${m.collect_vel} — 다르면 동작이 학습 때와 달라짐</span>`) : (m ? "수집 속도 모름 (데이터셋이 이 PC 에 없음)" : "");
   const gripBusy = !!(st.busy || p.running || (st.xr && st.xr.active));
   document.querySelectorAll(".gripbtns button").forEach(b => { b.disabled = gripBusy || !(st.gripper && st.gripper[b.dataset.gs]); });
   const runNo = p.repeat ? `${p.run_no} 회째 · ` : "";

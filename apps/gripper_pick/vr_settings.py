@@ -23,7 +23,7 @@ _lk = threading.Lock()
 #   순서 = 화면 순서. 위 넷 = 자주 바꾸는 것, 아래 셋 = 안전 거리 (실제 공간에 맞출 때만 · 화면에서 접혀 있음)
 OBJ_MM = float(pc.P["object_mm"])
 FIELDS = {
-    "real_max_vel": ("VR 조작 중 팔 관절 최대 속도 — 처음에는 0.3 이하", "rad/s", 0.05, 1.0),
+    "real_max_vel": ("VR 조작 중 팔 관절 최대 속도 — 처음에는 0.3 이하", "rad/s", 0.05, 1.5),
     "grip_open_mm": ("트리거를 놓았을 때 집게 간격", "mm", OBJ_MM + 5.0, round(pc.gap_mm(pc.Q_HI), 1)),
     "grip_close_pct": ("트리거를 끝까지 당겼을 때 (0 = 완전 벌림 · 100 = 완전 닫힘)", "%", 0.0, 100.0),
     "hand_offset_m": ("로봇 손 = 사람 손 + 이 값 [앞 · 바깥 · 위]", "m", -0.30, 0.30),
