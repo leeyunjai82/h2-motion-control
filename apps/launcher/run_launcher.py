@@ -1703,6 +1703,7 @@ pre{margin:0;min-height:120px;max-height:40vh;overflow:auto;background:#0a0d12;b
 .lst{display:flex;flex-direction:column;gap:3px;max-height:170px;overflow:auto;font-size:12px}
 .lst div{display:flex;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:6px;background:#0c1117;border:1px solid var(--line)}
 .lst div span:last-child{color:var(--dim);white-space:nowrap}.lst .em{color:var(--dim);justify-content:center}
+.lst div.jl{cursor:pointer}.lst div.jl:hover{border-color:var(--accent)}
 .lst .ds{cursor:pointer}.lst .ds:hover{border-color:var(--accent)}.lst .ds.sel{border-color:var(--accent);background:var(--tint)}
 .exp{display:flex;gap:6px}.exp input{flex:1;min-width:0;font:inherit;font-size:12px;background:#0c1117;border:1px solid var(--line);color:var(--ink);padding:6px 8px;border-radius:7px}
 .fc{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:10px;min-height:330px;position:relative}
@@ -1915,15 +1916,22 @@ function go(v){if(!ITEMS[v])v=FIRST;VIEW=v;location.hash=v;
 function goRunning(){const r=running();const it=r&&Object.values(ITEMS).find(i=>(i.modes||[]).some(m=>m.id===r));go(it?it.id:'settings');}
 function viewIn(sel){if(!sel||/\/$/.test(sel))return;VIEWSEL=sel;go('viewer');}
 function running(){return ST&&ST.job.running?ST.job.mode:null;}
+// 학습 화면 다시 열기: 학습 서버가 떠 있으면 작업 줄 클릭 → 그 작업의 학습 화면 (런처를 다시 켜서 학습 작업을 놓쳐도 들어갈 수 있게)
+let TRVIEW='';
+function trainOpen(id){if(!(TR&&TR.up)){alert('학습 서버가 꺼져 있음 — [학습 시작] 으로 켜거나 저장된 결과는 데이터 보기에서');return;}TRVIEW=id||'-';render(true);}
+function trainClose(){TRVIEW='';render(true);}
 function renderItem(it){
-  const run=running(),prep=!it.service&&ST&&ST.job.prep,mine=it.service||(it.modes||[]).some(m=>m.id===run),tabs=it.tabs||[];
+  const run=running(),prep=!it.service&&ST&&ST.job.prep,tabs=it.tabs||[];
+  const forced=it.id==='train'&&TRVIEW&&TR&&TR.up&&!prep;                 // 학습 서버가 떠 있고 작업을 눌렀을 때
+  const mine=it.service||(it.modes||[]).some(m=>m.id===run)||forced;
   const ti=Math.min(TAB[it.id]||0,Math.max(0,tabs.length-1));
-  $('tabs-'+it.id).innerHTML=(mine&&!prep&&tabs.length>1?tabs.map((t,i)=>`<button class="tab ${i===ti?'on':''}" onclick="TAB['${it.id}']=${i};render(true)">${esc(t.title)}</button>`).join(''):'')+
-    (mine&&!prep&&tabs.length?`<button class="tab" onclick="window.open('${pageUrl(tabs[ti])}','_blank')">새 창 ↗</button>`:'');
+  $('tabs-'+it.id).innerHTML=(forced?`<button class="tab" onclick="trainClose()">◂ 학습 목록</button>`:'')+
+    (mine&&!prep&&tabs.length>1?tabs.map((t,i)=>`<button class="tab ${i===ti?'on':''}" onclick="TAB['${it.id}']=${i};render(true)">${esc(t.title)}</button>`).join(''):'')+
+    (mine&&!prep&&tabs.length?`<button class="tab" onclick="window.open('${pageUrl(tabs[ti])}${forced&&TRVIEW!=='-'?'#job='+TRVIEW:''}','_blank')">새 창 ↗</button>`:'');
   const fr=$('fr-'+it.id),sp=$('sp-'+it.id),pre=$('pre-'+it.id);
   if(mine&&!prep&&tabs.length){
     pre.classList.remove('on');
-    const url=embedUrl(tabs[ti],it);
+    const url=embedUrl(tabs[ti],it)+(forced&&TRVIEW!=='-'?'#job='+TRVIEW:'');
     if(fr.dataset.url!==url||!fr.querySelector('iframe')){
       if(fr.dataset.probe===url)return;fr.dataset.probe=url;                 // 화면이 뜰 때까지 확인 후 넣음
       fetch(url,{mode:'no-cors',cache:'no-store'}).then(()=>{fr.innerHTML=`<iframe src="${url}"></iframe>`;fr.dataset.url=url;fr.classList.add('on');sp.classList.remove('on');})
@@ -2091,8 +2099,9 @@ function renderCards(){if(!ST)return;
     (TR&&TR.msg?`<div class="fx">${esc(TR.msg)}</div>`:''));
   setHTML('tr-b','<div class="row">'+(TR&&TR.starting?btn('ok2','학습 서버 켜는 중 …','',"",true):btn('go','학습 시작','고른 데이터셋으로 · 이 PC 의 GPU (최대 클럭 제한)',"trainStart()",!sel.value))+'</div>');
   const jobs=TR&&TR.up?TR.jobs:(SUM?SUM.jobs:[]);           // 학습 서버가 꺼져 있으면 저장된 작업 기록 (data/trainer/jobs)
-  setHTML('tr-list',jobs.length?jobs.map(x=>`<div><span>${esc(x.id||'')} · ${esc(x.dataset)} → ${esc(x.saved_model||x.status)}</span><span>${x.status==='running'?Math.round(100*(x.step||0)/(x.total||1))+'%':(x.step!=null&&x.total?`${x.step}/${x.total}`:'')}${x.loss!=null?' · loss '+(+x.loss).toFixed(3):''}</span></div>`).join(''):'<div class="em">학습 작업 없음</div>');
-  setHTML('tr-note',`끝나면 모델 저장소 (data/policies) 에 자동 저장 · batch · 저장 주기 등 자세한 설정은 학습 화면 (학습을 시작하면 뜸)`+
+  setHTML('tr-list',jobs.length?jobs.map(x=>`<div ${TR&&TR.up&&x.id?`class="jl" onclick="trainOpen('${esc(x.id)}')" title="학습 화면 열기"`:''}><span>${esc(x.id||'')} · ${esc(x.dataset)} → ${esc(x.saved_model||x.status)}</span><span>${x.status==='running'?Math.round(100*(x.step||0)/(x.total||1))+'%':(x.step!=null&&x.total?`${x.step}/${x.total}`:'')}${x.loss!=null?' · loss '+(+x.loss).toFixed(3):''}</span></div>`).join(''):'<div class="em">학습 작업 없음</div>');
+  setHTML('tr-note',(TR&&TR.up?`<a href="#" onclick="trainOpen('');return false">학습 화면 열기 ▸</a> <span>(작업 줄을 눌러도 됨)</span><br>`:'')+
+    `<span>끝나면 모델 저장소 (data/policies) 에 자동 저장 · batch · 저장 주기 등 자세한 설정은 학습 화면 (학습을 시작하면 뜸)</span>`+
     (MENU&&MENU.trainer_url?` · <a href="${esc(MENU.trainer_url)}" target="_blank">5090 학습 웹 ↗</a>`:''));
   // 추론
   const ms2=$('inf-md'),mc=ms2.value,mo=ms.map(m=>`<option value="${esc(m.name)}">${esc(m.name)} · ${esc(m.policy||'')}${m.step?' · '+m.step+' step':''}</option>`).join('')||'<option value="">모델 없음</option>';

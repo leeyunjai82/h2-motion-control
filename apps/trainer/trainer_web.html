@@ -326,6 +326,7 @@ async function loadJob(){
   if(lg != null){ const el = $('jd-log'), atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 20; el.textContent = lg; if(atEnd) el.scrollTop = el.scrollHeight; }
 }
 function refresh(){ loadInfo(); loadDs(); loadJobs(); loadJob(); }
+{ const hj = (location.hash.match(/job=([A-Za-z0-9_]+)/) || [])[1]; if(hj) selJob = hj; }   // 런처 학습 목록에서 작업을 눌러 들어옴
 setInterval(loadInfo, 3000); setInterval(loadJobs, 1500); setInterval(loadJob, 2000); setInterval(loadDs, 10000);
 refresh();
 </script>
