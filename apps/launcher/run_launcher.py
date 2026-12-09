@@ -152,7 +152,7 @@ POLL_SEC = 1.0
 DELAY_SEC = 5.0                   # 버튼 → 전송 지연
 API_GET_FSM_ID = 7001             # ROBOT_API_ID_LOCO_GET_FSM_ID (h2_loco_api.py)
 ROBOT_BUSY = "Robot 서버 실행 중 — 먼저 [Robot 정지]"
-DAMP_BUSY = "실기 기능이 아직 실행 중 (팔 서버가 마지막 목표를 쥐고 있어 서는 순간 팔이 그 자세로 감) — 위쪽 [정지] 먼저"
+DAMP_BUSY = "실기 기능이 아직 실행 중 (팔 서버가 마지막 목표를 쥐고 있어 서는 순간 팔이 그 자세로 감) — 실행 막대 [정지] 먼저"
 
 
 def allowed(target, cur, robot_running):
@@ -1657,10 +1657,28 @@ a{color:var(--accent2)}
 .chip.err{color:var(--warn);border-color:#5a2b2b}.chip.run{color:var(--amber);border-color:#6a4a1f}
 .top{min-width:0;overflow:hidden}
 .top .r{margin-left:auto;display:flex;gap:8px;align-items:center;flex:none}
-#chip-job{min-width:0;max-width:34vw;overflow:hidden;text-overflow:ellipsis}#chip-job b{overflow:hidden;text-overflow:ellipsis}
 .brand small{white-space:nowrap}
 .ver{color:var(--dim);font-size:11px;margin-left:8px;white-space:nowrap}
 .estop{font-size:10.5px;color:var(--dim);margin-right:6px;white-space:nowrap}
+/* [종료] = 로봇 힘까지 뺌 (Damp) — 빨간 바탕으로 눈에 띄게 */
+.shut{display:flex;flex-direction:column;align-items:center;padding:5px 14px;font-size:13px;font-weight:800;letter-spacing:.5px;
+  background:#9b1c1c;border:1px solid #e05252;color:#fff;border-radius:8px;box-shadow:0 0 0 1px #000 inset,0 0 10px rgba(224,82,82,.35)}
+.shut small{color:#ffd6d6;font-size:9.5px;font-weight:600;margin-top:1px;letter-spacing:0;white-space:nowrap}
+.shut:hover:not(:disabled){background:#b52222}
+/* 실행 막대 (위쪽 막대 아래) — 지금 떠 있는 기능 · [정지] */
+.runbar{display:flex;align-items:center;gap:10px;padding:6px 16px;border-bottom:1px solid var(--line);background:#0c1015;flex:none;min-width:0}
+.runbar .rk{font-size:10.5px;font-weight:700;letter-spacing:1px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+.runbar .rl{font-size:12.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.runbar .rt{font-size:11px;color:var(--dim);white-space:nowrap}
+.runbar .stopb{margin-left:auto;display:flex;align-items:baseline;gap:8px;padding:6px 16px;font-size:13px;background:var(--panel2);border:1px solid #5a2b2b;color:var(--warn)}
+.runbar .stopb small{margin:0;font-size:10px;color:var(--dim);font-weight:400}
+.runbar .stopb:hover:not(:disabled){background:#2e1515}
+.runbar.run .rl,.runbar.prep .rl{color:var(--ink);font-weight:700;cursor:pointer}.runbar.run .rl:hover{text-decoration:underline}
+.runbar.virt{background:#0d1a15;box-shadow:inset 3px 0 0 var(--ok)}.runbar.virt .rk{color:var(--ok);border-color:#1f5a43}
+.runbar.real{background:#1f1508;box-shadow:inset 3px 0 0 var(--amber)}.runbar.real .rk{color:#1a1205;background:var(--amber);border-color:var(--amber)}
+.runbar.prep{background:#1f1508;box-shadow:inset 3px 0 0 var(--amber)}.runbar.prep .rk{color:var(--amber);border-color:#6a4a1f;animation:bl 1s infinite}
+.runbar.run .stopb{border-color:var(--warn);color:#fff;background:#3a1717}
+@media(max-width:1100px){.runbar .stopb small,.shut small{display:none}}
 @media(max-width:1500px){.estop{display:none}.brand small{display:none}}
 /* 본문 */
 .main{flex:1;min-height:0;display:flex}
@@ -1778,15 +1796,20 @@ button.big{padding:16px 10px;font-size:15px}
 <div class="top">
   <span class="brand" id="brand" onclick="go(FIRST)">pitron<small id="brand-sub"></small></span><span class="ver" title="버전 (설정 → 환경 에 커밋까지)">v@@VER@@</span>
   <span class="chip" id="chip-fsm" onclick="go('settings')" title="로봇 자세 (FSM) — 설정">FSM <b>-</b></span>
-  <span class="chip" id="chip-job" onclick="goRunning()">실행 <b>없음</b></span>
   <span class="chip info" id="chip-ds" onclick="go('viewer')" title="데이터셋 (수집 · 올림)">데이터셋 <b>-</b></span>
   <span class="chip info" id="chip-md" onclick="go('viewer')" title="모델">모델 <b>-</b></span>
   <div class="r">
     <span class="estop">물리 비상정지 없음 — 멈춤: [■ 정지] · 그립 놓기 · Damp</span>
-    <button class="st sm" id="b-stop" onclick="appStop()">정지</button>
-    <button class="st sm" id="b-shut" onclick="shutdownAll()" title="실행 중인 것 정지 → @@LOCK@@ → @@DAMP@@">종료</button>
+    <button class="shut" id="b-shut" onclick="shutdownAll()" title="실행 중인 것 정지 → @@LOCK@@ → @@DAMP@@ (로봇 힘이 빠짐 — 거치대 필요)"><span>⏻ 종료</span><small>@@LOCK@@ → @@DAMP@@ Damp · <span>힘 빠짐</span></small></button>
     <span id="lang-slot"></span>
   </div>
+</div>
+<!-- 실행 막대: 지금 떠 있는 기능 하나 + [정지] (그 기능만 끔 · 로봇은 서 있음) -->
+<div class="runbar idle" id="runbar">
+  <span class="rk" id="rb-k">실행</span>
+  <span class="rl" id="rb-l" onclick="goRunning()" title="그 화면으로">실행 중인 기능 없음</span>
+  <span class="rt" id="rb-t"></span>
+  <button class="stopb" id="b-stop" onclick="appStop()" disabled>■ 정지<small>이 기능만 끔 · 로봇은 서 있음</small></button>
 </div>
 <div class="main">
   <nav class="side" id="side"></nav>
@@ -1938,6 +1961,12 @@ function stopVirtualOnLeave(v){                                        // 같은
 function goRunning(){const r=running();const it=r&&Object.values(ITEMS).find(i=>(i.modes||[]).some(m=>m.id===r));go(it?it.id:'settings');}
 function viewIn(sel){if(!sel||/\/$/.test(sel))return;VIEWSEL=sel;go('viewer');}
 function running(){return ST&&ST.job.running?ST.job.mode:null;}
+function runBar(j){                                                    // 실행 막대: 가상 = 초록 · 실기 = 주황 · 준비 중 = 깜빡
+  const cls=j.prep?'prep':j.running?(j.real?'real':j.virtual?'virt':'other'):'idle';
+  $('runbar').className='runbar '+cls+(j.running||j.prep?' run':'');
+  $('rb-k').textContent=j.prep?'시작 준비 중':!j.running?'실행':j.real?'실제 로봇':j.virtual?'가상':'실행 중';
+  $('rb-l').textContent=j.running||j.prep?(j.label||''):'실행 중인 기능 없음';
+  const e=Math.round(j.elapsed||0);$('rb-t').innerHTML=j.running?`${Math.floor(e/60)}:${String(e%60).padStart(2,'0')} <span>경과</span>`:'';}
 // 학습 화면 다시 열기: 학습 서버가 떠 있으면 작업 줄 클릭 → 그 작업의 학습 화면 (런처를 다시 켜서 학습 작업을 놓쳐도 들어갈 수 있게)
 let TRVIEW='';
 function trainOpen(id){if(!(TR&&TR.up)){alert('학습 서버가 꺼져 있음 — [학습 시작] 으로 켜거나 저장된 결과는 데이터 보기에서');return;}TRVIEW=id||'-';render(true);}
@@ -2069,7 +2098,7 @@ async function poll(){try{const d=await(await fetch('/status')).json();ST=d;cons
   // 위쪽 막대
   const cf=$('chip-fsm');cf.className='chip '+(f.cur===null?'err':f.cur_bal?'ok':FSM.standing.includes(f.cur)?'std':'low');
   cf.innerHTML=`FSM <b>${f.cur===null?'확인 불가':f.cur+' '+esc(f.cur_name)}</b>`+(f.busy!==null?` → ${f.busy} (${Math.ceil(f.remain)}s)`:'');
-  const cj=$('chip-job');cj.className='chip '+(j.prep?'run':j.running?'ok':'');cj.innerHTML=`실행 <b>${j.running?esc(j.label):'없음'}</b>`;
+  runBar(j);
   $('b-stop').disabled=!j.running||sq.busy;$('b-shut').disabled=sq.busy;
   // 메뉴 점
   for(const id in ITEMS){const d2=$('dot-'+id);if(d2)d2.className='dot'+((j.running&&(ITEMS[id].modes||[]).some(m=>m.id===j.mode))||(ITEMS[id].service)?' on':'');}
