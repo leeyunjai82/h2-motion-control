@@ -442,7 +442,9 @@ def load_apps():
                 raise SystemExit(f"[launcher] {f}: 시작 파일 없음 {cmd[0]}")
             if m.get("open") and m["open"].split(":", 1)[0] not in ports.PORTS:
                 raise SystemExit(f"[launcher] {f}: open 포트 이름 {m['open']} 이 config/ports.env 에 없음")
-            m.update(app=d, app_title=a.get("title", d), cmd=cmd, real=bool(m.get("real")))
+            if m.get("real") and m.get("virtual"):
+                raise SystemExit(f"[launcher] {f}: {m['id']} 에 real 과 virtual 을 같이 둘 수 없음")
+            m.update(app=d, app_title=a.get("title", d), cmd=cmd, real=bool(m.get("real")), virtual=bool(m.get("virtual")))
             modes[m["id"]] = m
         out.append(a)
     out.sort(key=lambda a: a.get("order", 99))
@@ -1588,6 +1590,20 @@ def app_stop():
     return {"ok": True}
 
 
+@app.post("/app/stop_virtual")
+def app_stop_virtual(body: dict | None = None):
+    """메뉴를 옮길 때마다 화면이 부름 (keep = 옮겨 간 메뉴의 모드들) — 가상 (가짜 로봇) 실행이고 keep 에 없으면 정지.
+    실기 · 학습은 건드리지 않음. 판단은 서버의 지금 상태로 (화면 상태가 늦어도 맞게). 가짜 로봇이라 팔 정리 없이 바로 끔."""
+    keep = set((body or {}).get("keep") or [])
+    m = CUR_MODE["m"]
+    if not busy() or m is None or not m["virtual"] or m["id"] in keep:
+        return {"ok": True, "already": True}
+    if SEQ["busy"] or STOP_LK.locked():
+        return {"ok": True, "already": "정지 중"}
+    threading.Thread(target=stop_job, kwargs={"park": False}, daemon=True).start()
+    return {"ok": True, "label": job.label}
+
+
 @app.post("/shutdown")
 def shutdown():
     if SEQ["busy"]:
@@ -1604,7 +1620,7 @@ def status():
     m = CUR_MODE["m"]
     return {"fsm": fsm.state(real_running()),
             "job": {**job.state(), "running": busy(), "prep": PREP["on"], "mode": m["id"] if m else None,
-                    "real": bool(m and m["real"])},
+                    "real": bool(m and m["real"]), "virtual": bool(m and m["virtual"])},
             "seq": dict(SEQ)}
 
 
@@ -1912,7 +1928,13 @@ function buildMenu(){
 function go(v){if(!ITEMS[v])v=FIRST;VIEW=v;location.hash=v;
   document.querySelectorAll('.side .it').forEach(e=>e.classList.toggle('on',e.dataset.v===v));
   document.querySelectorAll('.view').forEach(e=>e.classList.toggle('on',e.id==='v-'+v));
-  if(v==='settings'){loadVR();loadEnv();}render();}
+  if(v==='settings'){loadVR();loadEnv();}stopVirtualOnLeave(v);render();}
+// 가상 실행 (가상 연습 · 가상으로 실행 · 시뮬레이터) 은 그 메뉴를 떠나면 자동 정지. 실기 · 학습은 [정지] 로만.
+// 처음 화면을 열 때는 안 함 (다른 PC 에서 런처를 열었다고 남의 가상 실행이 꺼지지 않게)
+let NAV_READY=false;
+function stopVirtualOnLeave(v){                                        // 같은 실행을 쓰는 메뉴 (수집 ↔ 추론 가상) 는 그대로 — 판단은 서버가
+  if(!NAV_READY)return;
+  post('/app/stop_virtual',{keep:(ITEMS[v].modes||[]).map(m=>m.id)}).then(d=>{if(!d.already){toast('가상 실행 정지: '+(d.label||''));poll();}}).catch(e=>toast(e.message));}
 function goRunning(){const r=running();const it=r&&Object.values(ITEMS).find(i=>(i.modes||[]).some(m=>m.id===r));go(it?it.id:'settings');}
 function viewIn(sel){if(!sel||/\/$/.test(sel))return;VIEWSEL=sel;go('viewer');}
 function running(){return ST&&ST.job.running?ST.job.mode:null;}
@@ -2137,7 +2159,7 @@ async function modelUpload(el){const n=await upload(el,'/model/upload','inf-up')
 async function datasetUpload(el){const n=await upload(el,'/dataset/upload','tr-up');if(n){$('tr-ds').value=n;toast('데이터셋 올림: '+n);}}
 async function pollSummary(){try{SUM=await(await fetch('/summary')).json();
   $('chip-ds').innerHTML=`데이터셋 <b>${SUM.datasets.length+(SUM.uploaded||[]).length}</b>`;$('chip-md').innerHTML=`모델 <b>${SUM.models.length}</b>`;renderCards();}catch(e){}}
-fetch('/menu').then(r=>r.json()).then(m=>{MENU=m;buildMenu();go(location.hash.slice(1)||FIRST);poll();pollSummary();});
+fetch('/menu').then(r=>r.json()).then(m=>{MENU=m;buildMenu();go(location.hash.slice(1)||FIRST);NAV_READY=true;poll();pollSummary();});
 setInterval(poll,700);setInterval(pollSummary,5000);setInterval(pollTrain,3000);pollTrain();setInterval(pollInfer,2000);
 </script></body></html>"""
 

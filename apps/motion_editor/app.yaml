@@ -11,4 +11,5 @@ modes:
   - id: editor_virtual
     label: 시뮬레이터 시작
     cmd: [start_editor.sh, virtual]
+    virtual: true              # 가짜 로봇 — 런처에서 다른 메뉴로 옮기면 자동 정지
     open: editor:/
